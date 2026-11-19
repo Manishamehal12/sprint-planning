@@ -1,0 +1,52 @@
+appceleratorstudio (5 typical tasks): model 152 sprints, 21 overcommitted | baseline at same sprint count: 22.2 overcommitted
+appceleratorstudio (8 typical tasks): model 92 sprints, 14 overcommitted | baseline at same sprint count: 10.7 overcommitted
+appceleratorstudio (12 typical tasks): model 60 sprints, 6 overcommitted | baseline at same sprint count: 6.8 overcommitted
+aptanastudio (5 typical tasks): model 35 sprints, 9 overcommitted | baseline at same sprint count: 8.6 overcommitted
+aptanastudio (8 typical tasks): model 21 sprints, 7 overcommitted | baseline at same sprint count: 6.0 overcommitted
+aptanastudio (12 typical tasks): model 14 sprints, 4 overcommitted | baseline at same sprint count: 5.0 overcommitted
+bamboo (5 typical tasks): model 29 sprints, 2 overcommitted | baseline at same sprint count: 1.8 overcommitted
+bamboo (8 typical tasks): model 18 sprints, 0 overcommitted | baseline at same sprint count: 1.0 overcommitted
+bamboo (12 typical tasks): model 12 sprints, 0 overcommitted | baseline at same sprint count: 0.0 overcommitted
+clover (5 typical tasks): model 22 sprints, 6 overcommitted | baseline at same sprint count: 5.3 overcommitted
+clover (8 typical tasks): model 13 sprints, 4 overcommitted | baseline at same sprint count: 4.0 overcommitted
+clover (12 typical tasks): model 9 sprints, 3 overcommitted | baseline at same sprint count: 3.0 overcommitted
+datamanagement (5 typical tasks): model 305 sprints, 117 overcommitted | baseline at same sprint count: 108.7 overcommitted
+datamanagement (8 typical tasks): model 180 sprints, 89 overcommitted | baseline at same sprint count: 69.9 overcommitted
+datamanagement (12 typical tasks): model 116 sprints, 60 overcommitted | baseline at same sprint count: 48.4 overcommitted
+duracloud (5 typical tasks): model 62 sprints, 11 overcommitted | baseline at same sprint count: 9.3 overcommitted
+duracloud (8 typical tasks): model 37 sprints, 10 overcommitted | baseline at same sprint count: 5.2 overcommitted
+duracloud (12 typical tasks): model 23 sprints, 8 overcommitted | baseline at same sprint count: 6.0 overcommitted
+jirasoftware (5 typical tasks): model 15 sprints, 2 overcommitted | baseline at same sprint count: 1.0 overcommitted
+jirasoftware (8 typical tasks): model 9 sprints, 0 overcommitted | baseline at same sprint count: 0.0 overcommitted
+jirasoftware (12 typical tasks): model 6 sprints, 0 overcommitted | baseline at same sprint count: 0.0 overcommitted
+mesos (5 typical tasks): model 71 sprints, 21 overcommitted | baseline at same sprint count: 22.2 overcommitted
+mesos (8 typical tasks): model 42 sprints, 15 overcommitted | baseline at same sprint count: 13.0 overcommitted
+mesos (12 typical tasks): model 28 sprints, 8 overcommitted | baseline at same sprint count: 8.0 overcommitted
+moodle (5 typical tasks): model 80 sprints, 13 overcommitted | baseline at same sprint count: 13.7 overcommitted
+moodle (8 typical tasks): model 46 sprints, 10 overcommitted | baseline at same sprint count: 10.9 overcommitted
+moodle (12 typical tasks): model 31 sprints, 6 overcommitted | baseline at same sprint count: 6.8 overcommitted
+mule (5 typical tasks): model 41 sprints, 12 overcommitted | baseline at same sprint count: 9.9 overcommitted
+mule (8 typical tasks): model 24 sprints, 5 overcommitted | baseline at same sprint count: 5.3 overcommitted
+mule (12 typical tasks): model 16 sprints, 3 overcommitted | baseline at same sprint count: 4.5 overcommitted
+mulestudio (5 typical tasks): model 32 sprints, 19 overcommitted | baseline at same sprint count: 19.7 overcommitted
+mulestudio (8 typical tasks): model 20 sprints, 12 overcommitted | baseline at same sprint count: 12.0 overcommitted
+mulestudio (12 typical tasks): model 13 sprints, 9 overcommitted | baseline at same sprint count: 9.0 overcommitted
+springxd (5 typical tasks): model 180 sprints, 51 overcommitted | baseline at same sprint count: 58.6 overcommitted
+springxd (8 typical tasks): model 108 sprints, 31 overcommitted | baseline at same sprint count: 32.5 overcommitted
+springxd (12 typical tasks): model 70 sprints, 20 overcommitted | baseline at same sprint count: 21.2 overcommitted
+talenddataquality (5 typical tasks): model 79 sprints, 6 overcommitted | baseline at same sprint count: 6.8 overcommitted
+talenddataquality (8 typical tasks): model 47 sprints, 3 overcommitted | baseline at same sprint count: 5.0 overcommitted
+talenddataquality (12 typical tasks): model 31 sprints, 1 overcommitted | baseline at same sprint count: 2.0 overcommitted
+talendesb (5 typical tasks): model 39 sprints, 9 overcommitted | baseline at same sprint count: 13.1 overcommitted
+talendesb (8 typical tasks): model 23 sprints, 10 overcommitted | baseline at same sprint count: 8.3 overcommitted
+talendesb (12 typical tasks): model 15 sprints, 5 overcommitted | baseline at same sprint count: 7.0 overcommitted
+titanium (5 typical tasks): model 112 sprints, 33 overcommitted | baseline at same sprint count: 26.8 overcommitted
+titanium (8 typical tasks): model 66 sprints, 21 overcommitted | baseline at same sprint count: 22.9 overcommitted
+titanium (12 typical tasks): model 44 sprints, 12 overcommitted | baseline at same sprint count: 11.8 overcommitted
+usergrid (5 typical tasks): model 21 sprints, 9 overcommitted | baseline at same sprint count: 8.4 overcommitted
+usergrid (8 typical tasks): model 13 sprints, 2 overcommitted | baseline at same sprint count: 5.0 overcommitted
+usergrid (12 typical tasks): model 9 sprints, 3 overcommitted | baseline at same sprint count: 2.0 overcommitted
+
+Total overcommitted sprints, model: 722
+Total overcommitted sprints, baseline at same caution: 689.3
+Model better in 20 cases, worse in 16, about equal in 12, not comparable in 0
