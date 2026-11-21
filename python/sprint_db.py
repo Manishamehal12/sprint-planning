@@ -1,0 +1,110 @@
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+from datetime import datetime
+
+DB_FILE = os.environ.get("SPRINT_DB", os.path.join(os.path.dirname(__file__), "..", "sprintplanner.db"))
+
+
+def run(sql, params=()):
+    db = sqlite3.connect(DB_FILE)
+    cursor = db.execute(sql, params)
+    db.commit()
+    new_id = cursor.lastrowid
+    db.close()
+    return new_id
+
+
+def query(sql, params=()):
+    db = sqlite3.connect(DB_FILE)
+    db.row_factory = sqlite3.Row
+    rows = db.execute(sql, params).fetchall()
+    db.close()
+    return rows
+
+
+def setup_database():
+    run("CREATE TABLE IF NOT EXISTS organizations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, "
+        "kind TEXT, invite_code TEXT UNIQUE, created_at TEXT)")
+    run("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, "
+        "email TEXT UNIQUE, salt TEXT, password_hash TEXT, team_role TEXT, org_id INTEGER, "
+        "is_admin INTEGER, created_at TEXT)")
+    run("CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER, "
+        "name TEXT, dataset_project TEXT, hours_per_point REAL, hours_per_week REAL, created_at TEXT)")
+    run("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, "
+        "title TEXT, description TEXT, points REAL, assignee_id INTEGER, status TEXT, "
+        "started_at TEXT, finished_at TEXT, actual_hours REAL)")
+
+
+def hash_password(password, salt=None):
+    if salt is None:
+        salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 200000)
+    return salt, digest.hex()
+
+
+def check_password(password, salt, stored_hash):
+    new_salt, digest = hash_password(password, salt)
+    return hmac.compare_digest(digest, stored_hash)
+
+
+def email_taken(email):
+    return len(query("SELECT id FROM users WHERE email = ?", (email.strip().lower(),))) > 0
+
+
+def create_project(org_id, name):
+    return run("INSERT INTO projects (org_id, name, dataset_project, hours_per_point, hours_per_week, created_at) "
+               "VALUES (?, ?, 'mesos', 4.0, 20.0, ?)", (org_id, name.strip(), datetime.now().isoformat()))
+
+
+def create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name):
+    invite_code = secrets.token_hex(4).upper()
+    org_id = run("INSERT INTO organizations (name, kind, invite_code, created_at) VALUES (?, ?, ?, ?)",
+                 (org_name.strip(), kind, invite_code, datetime.now().isoformat()))
+    salt, digest = hash_password(password)
+    user_id = run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at) "
+                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+                  (name.strip(), email.strip().lower(), salt, digest, team_role, org_id, datetime.now().isoformat()))
+    create_project(org_id, project_name)
+    return user_id
+
+
+def join_workspace_and_user(name, email, password, team_role, invite_code):
+    orgs = query("SELECT id FROM organizations WHERE invite_code = ?", (invite_code.strip().upper(),))
+    if len(orgs) == 0:
+        return None
+    salt, digest = hash_password(password)
+    return run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at) "
+               "VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
+               (name.strip(), email.strip().lower(), salt, digest, team_role, orgs[0]["id"], datetime.now().isoformat()))
+
+
+def login(email, password):
+    rows = query("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))
+    if len(rows) == 0:
+        return None
+    user = rows[0]
+    if check_password(password, user["salt"], user["password_hash"]):
+        return user["id"]
+    return None
+
+
+def get_user(user_id):
+    rows = query("SELECT * FROM users WHERE id = ?", (user_id,))
+    if len(rows) == 0:
+        return None
+    return rows[0]
+
+
+def get_org(org_id):
+    return query("SELECT * FROM organizations WHERE id = ?", (org_id,))[0]
+
+
+def list_projects(org_id):
+    return query("SELECT * FROM projects WHERE org_id = ? ORDER BY id", (org_id,))
+
+
+def list_users(org_id):
+    return query("SELECT * FROM users WHERE org_id = ? ORDER BY name", (org_id,))

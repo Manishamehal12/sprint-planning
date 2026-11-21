@@ -1,3 +1,7 @@
 venv/
 .DS_Store
 target/
+
+tracker.db
+sprintplanner.db
+__pycache__/
