@@ -10,6 +10,8 @@ ROLE_STYLES = {
     "Product Owner": ("#d1fae5", "#047857"),
 }
 
+PRIORITY_STYLES = {"High": ("#fee2e2", "#b91c1c"), "Medium": ("#fef3c7", "#b45309"), "Low": ("#dcfce7", "#15803d")}
+
 STATUS_COLORS = {"To Do": "#94a3b8", "In Progress": "#f59e0b", "Done": "#10b981"}
 
 CSS = """
@@ -67,6 +69,10 @@ section[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid 
 .task-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: #475569; font-size: 0.85rem; flex-wrap: wrap; }
 .pill { display: inline-block; background: #f1f5f9; color: #334155; border-radius: 8px; padding: 3px 10px; font-size: 0.78rem; font-weight: 600; margin-right: 6px; }
 .pill.good { background: #d1fae5; color: #047857; }
+.pill.bad { background: #fee2e2; color: #b91c1c; }
+.cap { height: 16px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 8px 0 6px 0; }
+.cap > div { height: 100%; border-radius: 999px; }
+.sprint-title { font-weight: 800; font-size: 1.35rem; color: #0f172a; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; }
 .avatar {
     display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
@@ -234,9 +240,33 @@ def task_top(title, name, role, pills):
             + pills + "</div>")
 
 
-def pill(text, good=False):
-    css = "pill good" if good else "pill"
+def pill(text, good=False, bad=False):
+    css = "pill"
+    if good:
+        css = "pill good"
+    if bad:
+        css = "pill bad"
     return '<span class="' + css + '">' + html.escape(text) + "</span>"
+
+
+def priority_badge(priority):
+    background, color = PRIORITY_STYLES.get(priority, ("#e2e8f0", "#334155"))
+    return '<span class="badge" style="background:' + background + ";color:" + color + '">' + html.escape(priority) + "</span>"
+
+
+def capacity_bar(planned, capacity):
+    fraction = planned / capacity if capacity > 0 else 0
+    color = "linear-gradient(90deg, #2563eb, #06b6d4)"
+    note = ""
+    if fraction > 1:
+        color = "#ef4444"
+        note = " (over capacity)"
+    elif fraction > 0.9:
+        color = "#f59e0b"
+    width = int(round(min(fraction, 1) * 100))
+    return ('<div class="cap"><div style="width:' + str(width) + "%;background:" + color + '"></div></div>'
+            '<div class="muted">' + str(round(planned, 1)) + " h planned of " + str(round(capacity, 1)) + " h capacity ("
+            + str(int(round(fraction * 100))) + "%)" + note + "</div>")
 
 
 def progress_bar(fraction):
@@ -244,9 +274,10 @@ def progress_bar(fraction):
     return '<div class="pbar"><div style="width:' + str(percent) + '%"></div></div>'
 
 
-def member_card(name, role, tasks, done, hours_spent, hours_left):
+def member_card(name, role, tasks, done, hours_spent, hours_left, hours_per_week):
     return ('<div class="member-card">' + avatar(name, 46) + '<div class="name">' + html.escape(name) + "</div>"
             + role_badge(role)
+            + '<div class="row"><span>Hours per week</span><b>' + str(hours_per_week) + "</b></div>"
             + '<div class="row"><span>Tasks</span><b>' + str(tasks) + "</b></div>"
             + '<div class="row"><span>Done</span><b>' + str(done) + "</b></div>"
             + '<div class="row"><span>Hours spent</span><b>' + str(hours_spent) + "</b></div>"

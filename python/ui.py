@@ -1,0 +1,199 @@
+import html
+
+COLORS = ["#2563eb", "#7c3aed", "#db2777", "#ea580c", "#059669", "#0891b2"]
+
+ROLE_STYLES = {
+    "Developer": ("#dbeafe", "#1d4ed8"),
+    "Tester": ("#fef3c7", "#b45309"),
+    "Designer": ("#fce7f3", "#be185d"),
+    "Scrum Master": ("#ede9fe", "#6d28d9"),
+    "Product Owner": ("#d1fae5", "#047857"),
+}
+
+STATUS_COLORS = {"To Do": "#94a3b8", "In Progress": "#f59e0b", "Done": "#10b981"}
+
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp h1, .stApp h2, .stApp h3 {
+    font-family: "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+#MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] { display: none; }
+header[data-testid="stHeader"] { background: transparent; }
+.stApp { background: #f1f5f9; }
+.block-container { padding-top: 1.2rem; max-width: 1280px; }
+section[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #e2e8f0; }
+
+.hero {
+    background: linear-gradient(120deg, #1e3a8a 0%, #2563eb 55%, #06b6d4 100%);
+    border-radius: 22px; padding: 30px 40px; color: #ffffff;
+    display: flex; align-items: center; justify-content: space-between;
+    box-shadow: 0 14px 34px rgba(37, 99, 235, 0.28); margin-bottom: 22px;
+}
+.hero h1 { color: #ffffff; font-size: 2.3rem; font-weight: 800; margin: 0; padding: 0; letter-spacing: -0.5px; }
+.hero p { color: #dbeafe; font-size: 1.02rem; margin: 8px 0 14px 0; max-width: 520px; }
+.hero .tag {
+    display: inline-block; background: rgba(255,255,255,0.18); color: #ffffff;
+    padding: 4px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; margin-right: 8px;
+}
+
+.stat {
+    background: #ffffff; border-radius: 18px; padding: 18px 20px;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.07); display: flex; align-items: center; gap: 14px;
+}
+.stat .icon {
+    width: 50px; height: 50px; border-radius: 14px; display: flex;
+    align-items: center; justify-content: center; font-size: 24px;
+}
+.stat .num { font-size: 1.75rem; font-weight: 800; color: #0f172a; line-height: 1.1; }
+.stat .lbl { color: #64748b; font-size: 0.85rem; font-weight: 500; }
+
+.colhead { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; color: #0f172a; margin: 10px 0 12px 2px; }
+.colhead .dot { width: 11px; height: 11px; border-radius: 50%; }
+.colhead .count { background: #e2e8f0; color: #475569; border-radius: 999px; padding: 1px 10px; font-size: 0.8rem; }
+
+[class*="st-key-card"] {
+    background: #ffffff; border-radius: 16px; padding: 16px 18px;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.08); margin-bottom: 12px;
+}
+[class*="st-key-card-todo"] { border-left: 6px solid #94a3b8; }
+[class*="st-key-card-progress"] { border-left: 6px solid #f59e0b; }
+[class*="st-key-card-done"] { border-left: 6px solid #10b981; }
+[class*="st-key-panel"] {
+    background: #ffffff; border-radius: 18px; padding: 22px 26px 26px 26px;
+    box-shadow: 0 2px 12px rgba(15, 23, 42, 0.07); margin-bottom: 16px;
+}
+.task-title { font-weight: 700; color: #0f172a; font-size: 1rem; margin-bottom: 8px; }
+.task-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: #475569; font-size: 0.85rem; flex-wrap: wrap; }
+.pill { display: inline-block; background: #f1f5f9; color: #334155; border-radius: 8px; padding: 3px 10px; font-size: 0.78rem; font-weight: 600; margin-right: 6px; }
+.pill.good { background: #d1fae5; color: #047857; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; }
+.avatar {
+    display: inline-flex; align-items: center; justify-content: center; border-radius: 50%;
+    color: #ffffff; font-weight: 700; font-size: 0.78rem;
+}
+.member-card { background: #ffffff; border-radius: 18px; padding: 20px; box-shadow: 0 2px 12px rgba(15,23,42,0.07); margin-bottom: 14px; }
+.member-card .name { font-weight: 700; font-size: 1.05rem; color: #0f172a; margin-top: 10px; }
+.member-card .row { display: flex; justify-content: space-between; color: #475569; font-size: 0.85rem; margin-top: 8px; }
+.member-card .row b { color: #0f172a; }
+.pbar { height: 14px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.pbar > div { height: 100%; background: linear-gradient(90deg, #2563eb, #06b6d4); border-radius: 999px; }
+.section-title { font-weight: 700; font-size: 1.1rem; color: #0f172a; margin-bottom: 4px; }
+.muted { color: #64748b; font-size: 0.9rem; }
+.big { font-size: 1.9rem; font-weight: 800; color: #0f172a; }
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.25rem; color: #0f172a; margin-bottom: 6px; }
+.note { background: #eff6ff; color: #1e40af; border-radius: 12px; padding: 12px 14px; font-size: 0.82rem; margin-top: 14px; }
+
+.stButton > button { border-radius: 10px; font-weight: 600; border: 1px solid #cbd5e1; }
+.stButton > button[kind="primary"] { background: linear-gradient(120deg, #2563eb, #0891b2); border: none; color: #ffffff; }
+[role="tablist"] { gap: 10px; border-bottom: none; margin-bottom: 10px; }
+[data-testid="stTab"], .stTabs [data-baseweb="tab"] {
+    background: #ffffff; border-radius: 12px; padding: 10px 22px; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.06);
+}
+[data-testid="stTab"] p { font-weight: 600; color: #334155; }
+[data-testid="stTab"][aria-selected="true"] { background: #2563eb; }
+[data-testid="stTab"][aria-selected="true"] p { color: #ffffff; }
+.react-aria-SelectionIndicator, .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { display: none; }
+</style>
+"""
+
+HERO_SVG = """
+<svg width="330" height="150" viewBox="0 0 330 150" xmlns="http://www.w3.org/2000/svg">
+<rect x="4" y="8" width="98" height="134" rx="14" fill="rgba(255,255,255,0.16)"/>
+<rect x="116" y="8" width="98" height="134" rx="14" fill="rgba(255,255,255,0.16)"/>
+<rect x="228" y="8" width="98" height="134" rx="14" fill="rgba(255,255,255,0.16)"/>
+<rect x="14" y="22" width="78" height="34" rx="8" fill="#ffffff"/>
+<rect x="22" y="31" width="44" height="6" rx="3" fill="#94a3b8"/>
+<rect x="22" y="42" width="28" height="6" rx="3" fill="#cbd5e1"/>
+<rect x="14" y="64" width="78" height="34" rx="8" fill="#ffffff"/>
+<rect x="22" y="73" width="52" height="6" rx="3" fill="#94a3b8"/>
+<rect x="22" y="84" width="34" height="6" rx="3" fill="#cbd5e1"/>
+<rect x="126" y="22" width="78" height="34" rx="8" fill="#ffffff"/>
+<rect x="134" y="31" width="48" height="6" rx="3" fill="#f59e0b"/>
+<rect x="134" y="42" width="30" height="6" rx="3" fill="#cbd5e1"/>
+<rect x="238" y="22" width="78" height="34" rx="8" fill="#ffffff"/>
+<rect x="246" y="31" width="40" height="6" rx="3" fill="#10b981"/>
+<rect x="246" y="42" width="26" height="6" rx="3" fill="#cbd5e1"/>
+<circle cx="296" cy="39" r="9" fill="#10b981"/>
+<path d="M291 39 l4 4 l7 -8" stroke="#ffffff" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="238" y="64" width="78" height="34" rx="8" fill="#ffffff"/>
+<rect x="246" y="73" width="54" height="6" rx="3" fill="#10b981"/>
+<rect x="246" y="84" width="30" height="6" rx="3" fill="#cbd5e1"/>
+<polyline points="126,126 150,112 172,118 196,96" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="196" cy="96" r="5" fill="#ffffff"/>
+</svg>
+"""
+
+LOGO_SVG = """
+<svg width="36" height="36" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs>
+<rect width="36" height="36" rx="10" fill="url(#g)"/>
+<path d="M10 19 l5 5 l11 -12" stroke="#ffffff" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+"""
+
+
+def initials(name):
+    letters = "".join([part[0] for part in name.split()[:2]])
+    if letters == "":
+        return "?"
+    return letters.upper()
+
+
+def avatar(name, size=30):
+    color = COLORS[sum([ord(c) for c in name]) % len(COLORS)]
+    return ('<span class="avatar" style="background:' + color + ";width:" + str(size) + "px;height:"
+            + str(size) + "px;font-size:" + str(int(size * 0.4)) + 'px">' + html.escape(initials(name)) + "</span>")
+
+
+def role_badge(role):
+    background, color = ROLE_STYLES.get(role, ("#e2e8f0", "#334155"))
+    return '<span class="badge" style="background:' + background + ";color:" + color + '">' + html.escape(role) + "</span>"
+
+
+def hero(subtitle):
+    return ('<div class="hero"><div><h1>Sprint Planner</h1><p>' + html.escape(subtitle) + "</p>"
+            '<span class="tag">AI effort estimates</span><span class="tag">Human review</span>'
+            '<span class="tag">Team tracking</span></div><div>' + HERO_SVG + "</div></div>")
+
+
+def stat_card(icon, number, label, background):
+    return ('<div class="stat"><div class="icon" style="background:' + background + '">' + icon + "</div><div>"
+            '<div class="num">' + str(number) + '</div><div class="lbl">' + html.escape(label) + "</div></div></div>")
+
+
+def sidebar_logo():
+    return '<div class="logo">' + LOGO_SVG + "<span>Sprint Planner</span></div>"
+
+
+def column_header(title, count):
+    return ('<div class="colhead"><span class="dot" style="background:' + STATUS_COLORS[title] + '"></span>'
+            + html.escape(title) + '<span class="count">' + str(count) + "</span></div>")
+
+
+def task_top(title, name, role, pills):
+    if name:
+        who = avatar(name, 26) + "<span>" + html.escape(name) + "</span>" + role_badge(role)
+    else:
+        who = '<span class="muted">Unassigned</span>'
+    return ('<div class="task-title">' + html.escape(title) + '</div><div class="task-meta">' + who + "</div><div>"
+            + pills + "</div>")
+
+
+def pill(text, good=False):
+    css = "pill good" if good else "pill"
+    return '<span class="' + css + '">' + html.escape(text) + "</span>"
+
+
+def progress_bar(fraction):
+    percent = int(round(fraction * 100))
+    return '<div class="pbar"><div style="width:' + str(percent) + '%"></div></div>'
+
+
+def member_card(name, role, tasks, done, hours_spent, hours_left):
+    return ('<div class="member-card">' + avatar(name, 46) + '<div class="name">' + html.escape(name) + "</div>"
+            + role_badge(role)
+            + '<div class="row"><span>Tasks</span><b>' + str(tasks) + "</b></div>"
+            + '<div class="row"><span>Done</span><b>' + str(done) + "</b></div>"
+            + '<div class="row"><span>Hours spent</span><b>' + str(hours_spent) + "</b></div>"
+            + '<div class="row"><span>Estimated hours left</span><b>' + str(hours_left) + "</b></div></div>")

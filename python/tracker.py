@@ -1,5 +1,5 @@
 import math
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import altair as alt
 import pandas as pd
@@ -12,6 +12,8 @@ from estimator import estimate_task, project_names
 ROLES = ["Developer", "Tester", "Designer", "Scrum Master", "Product Owner"]
 STATUSES = ["To Do", "In Progress", "Done"]
 STATUS_KEYS = {"To Do": "todo", "In Progress": "progress", "Done": "done"}
+PRIORITIES = ["High", "Medium", "Low"]
+PRIORITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
 ACCOUNT_TYPES = ["Company", "School or college", "Student project", "Freelancer", "Other"]
 ORG_LABELS = {
     "Company": "Company name",
@@ -128,6 +130,33 @@ def login_page():
                 register_form()
 
 
+def working_days(start, end):
+    days = 0
+    day = start
+    while day <= end:
+        if day.weekday() < 5:
+            days += 1
+        day = day + timedelta(days=1)
+    return days
+
+
+def current_sprint(project_id):
+    rows = db.query("SELECT * FROM sprints WHERE project_id = ? AND status = 'Active'", (project_id,))
+    if len(rows) > 0:
+        return rows[0]
+    rows = db.query("SELECT * FROM sprints WHERE project_id = ? AND status = 'Planned' ORDER BY id DESC", (project_id,))
+    if len(rows) > 0:
+        return rows[0]
+    return None
+
+
+def sprint_capacity(sprint, members):
+    start = date.fromisoformat(sprint["start_date"])
+    end = date.fromisoformat(sprint["end_date"])
+    weekly_hours = sum([m["hours_per_week"] for m in members])
+    return working_days(start, end) * weekly_hours / 5
+
+
 def start_task(task_id):
     db.run("UPDATE tasks SET status = 'In Progress', started_at = ? WHERE id = ?",
            (datetime.now().isoformat(), task_id))
@@ -159,14 +188,19 @@ def add_task():
     if title == "":
         st.session_state["added_note"] = "Please give the task a title."
         return
-    db.run("INSERT INTO tasks (project_id, title, description, points, assignee_id, status) VALUES (?, ?, ?, ?, ?, 'To Do')",
+    due = None
+    if st.session_state["new_has_due"]:
+        due = st.session_state["new_due"].isoformat()
+    db.run("INSERT INTO tasks (project_id, title, description, points, assignee_id, status, priority, due_date) "
+           "VALUES (?, ?, ?, ?, ?, 'To Do', ?, ?)",
            (st.session_state["project_id"], title, st.session_state["new_description"],
-            st.session_state["new_points"], st.session_state["new_assignee"]))
+            st.session_state["new_points"], st.session_state["new_assignee"],
+            st.session_state["new_priority"], due))
     st.session_state["new_title"] = ""
     st.session_state["new_description"] = ""
     st.session_state["new_points"] = 3.0
     st.session_state["suggestion_note"] = ""
-    st.session_state["added_note"] = "Task added to the board."
+    st.session_state["added_note"] = "Task added to the backlog. Plan it into a sprint on the Sprint planning tab."
 
 
 def add_project(org_id):
@@ -177,14 +211,82 @@ def add_project(org_id):
     st.session_state["new_project_name"] = ""
 
 
-def show_card(task, hours_per_point):
-    estimated_hours = round(task["points"] * hours_per_point, 1)
-    pills = ui.pill("⚡ " + str(task["points"]) + " points") + ui.pill("⏱ about " + str(estimated_hours) + " h")
-    if task["status"] == "Done":
-        pills = ui.pill("✅ took " + str(task["actual_hours"]) + " h", good=True) + ui.pill("estimated " + str(estimated_hours) + " h")
+def create_sprint(project_id):
+    start = st.session_state["sprint_start"]
+    end = st.session_state["sprint_end"]
+    if st.session_state["sprint_name"].strip() == "":
+        st.session_state["sprint_note"] = "Please give the sprint a name."
+        return
+    if end < start:
+        st.session_state["sprint_note"] = "The end date must be after the start date."
+        return
+    db.run("INSERT INTO sprints (project_id, name, start_date, end_date, status, created_at) VALUES (?, ?, ?, ?, 'Planned', ?)",
+           (project_id, st.session_state["sprint_name"].strip(), start.isoformat(), end.isoformat(),
+            datetime.now().isoformat()))
+    count = len(db.query("SELECT id FROM sprints WHERE project_id = ?", (project_id,)))
+    st.session_state["sprint_name"] = "Sprint " + str(count + 1)
+    st.session_state["sprint_note"] = ""
 
+
+def start_sprint(sprint_id, project_id):
+    active = db.query("SELECT id FROM sprints WHERE project_id = ? AND status = 'Active'", (project_id,))
+    if len(active) > 0:
+        st.session_state["sprint_note"] = "Another sprint is already active."
+        return
+    db.run("UPDATE sprints SET status = 'Active' WHERE id = ?", (sprint_id,))
+    st.session_state["sprint_note"] = ""
+
+
+def complete_sprint(sprint_id):
+    db.run("UPDATE tasks SET sprint_id = NULL WHERE sprint_id = ? AND status != 'Done'", (sprint_id,))
+    db.run("UPDATE sprints SET status = 'Completed' WHERE id = ?", (sprint_id,))
+    st.session_state["sprint_note"] = "Sprint completed. Unfinished tasks went back to the backlog."
+
+
+def add_to_sprint(task_id, sprint_id):
+    db.run("UPDATE tasks SET sprint_id = ? WHERE id = ?", (sprint_id, task_id))
+
+
+def remove_from_sprint(task_id):
+    db.run("UPDATE tasks SET sprint_id = NULL WHERE id = ?", (task_id,))
+
+
+def suggest_sprint(sprint_id, project_id, capacity, hours_per_point):
+    in_sprint = db.query("SELECT points FROM tasks WHERE sprint_id = ?", (sprint_id,))
+    used = sum([t["points"] for t in in_sprint]) * hours_per_point
+    backlog = db.query("SELECT * FROM tasks WHERE project_id = ? AND sprint_id IS NULL AND status != 'Done'", (project_id,))
+    ordered = sorted(backlog, key=lambda t: (PRIORITY_ORDER.get(t["priority"], 1), t["id"]))
+    added = 0
+    for task in ordered:
+        hours = task["points"] * hours_per_point
+        if used + hours <= capacity:
+            db.run("UPDATE tasks SET sprint_id = ? WHERE id = ?", (sprint_id, task["id"]))
+            used = used + hours
+            added = added + 1
+    st.session_state["sprint_note"] = "Added " + str(added) + " tasks in priority order until the capacity was full."
+
+
+def set_capacity(user_id):
+    hours = st.session_state["capacity" + str(user_id)]
+    db.run("UPDATE users SET hours_per_week = ? WHERE id = ?", (hours, user_id))
+
+
+def task_pills(task, hours_per_point):
+    estimated_hours = round(task["points"] * hours_per_point, 1)
+    pills = ui.priority_badge(task["priority"]) + " " + ui.pill("⚡ " + str(task["points"]) + " points") + ui.pill("⏱ about " + str(estimated_hours) + " h")
+    if task["status"] == "Done":
+        pills = (ui.priority_badge(task["priority"]) + " " + ui.pill("✅ took " + str(task["actual_hours"]) + " h", good=True)
+                 + ui.pill("estimated " + str(estimated_hours) + " h"))
+    if task["due_date"]:
+        due = date.fromisoformat(task["due_date"])
+        late = due < date.today() and task["status"] != "Done"
+        pills = pills + ui.pill("📅 " + due.strftime("%d %b"), bad=late)
+    return pills
+
+
+def show_card(task, hours_per_point):
     with st.container(key="card-" + STATUS_KEYS[task["status"]] + "-" + str(task["id"])):
-        st.markdown(ui.task_top(task["title"], task["member_name"], task["member_role"], pills),
+        st.markdown(ui.task_top(task["title"], task["member_name"], task["member_role"], task_pills(task, hours_per_point)),
                     unsafe_allow_html=True)
         if task["status"] == "To Do":
             st.button("▶ Start", key="start" + str(task["id"]), on_click=start_task, args=(task["id"],))
@@ -196,6 +298,16 @@ def show_card(task, hours_per_point):
                             step=0.5, key="hours" + str(task["id"]))
             st.button("✔ Mark as done", key="done" + str(task["id"]), type="primary",
                       on_click=finish_task, args=(task["id"],))
+
+
+def show_sprint_row(task, hours_per_point, sprint_id, in_sprint):
+    with st.container(key="card-" + STATUS_KEYS[task["status"]] + "-plan" + str(task["id"])):
+        st.markdown(ui.task_top(task["title"], task["member_name"], task["member_role"], task_pills(task, hours_per_point)),
+                    unsafe_allow_html=True)
+        if in_sprint and task["status"] == "To Do":
+            st.button("← Remove from sprint", key="remove" + str(task["id"]), on_click=remove_from_sprint, args=(task["id"],))
+        elif not in_sprint:
+            st.button("→ Add to sprint", key="add" + str(task["id"]), on_click=add_to_sprint, args=(task["id"], sprint_id))
 
 
 def get_tasks(project_id):
@@ -216,10 +328,52 @@ def stats_row(tasks, hours_per_point):
     st.write("")
 
 
-def dashboard_tab(tasks, members, hours_per_point, hours_per_week):
+def burndown_chart(sprint, tasks, hours_per_point):
+    start = date.fromisoformat(sprint["start_date"])
+    end = date.fromisoformat(sprint["end_date"])
+    mine = [t for t in tasks if t["sprint_id"] == sprint["id"]]
+    total = sum([t["points"] for t in mine]) * hours_per_point
+    days = (end - start).days + 1
+    rows = []
+    for i in range(days):
+        day = start + timedelta(days=i)
+        ideal = total * (1 - i / (days - 1)) if days > 1 else 0
+        rows.append({"day": day.isoformat(), "kind": "Ideal", "hours": round(ideal, 1)})
+        if day <= date.today():
+            finished = sum([t["points"] for t in mine
+                            if t["status"] == "Done" and date.fromisoformat(t["finished_at"][:10]) <= day])
+            rows.append({"day": day.isoformat(), "kind": "Actual", "hours": round(total - finished * hours_per_point, 1)})
+    chart = alt.Chart(pd.DataFrame(rows)).mark_line(point=True).encode(
+        x=alt.X("day:T", title=None, axis=alt.Axis(format="%d %b")),
+        y=alt.Y("hours:Q", title="Estimated hours left"),
+        color=alt.Color("kind:N", legend=alt.Legend(title=None),
+                        scale=alt.Scale(domain=["Ideal", "Actual"], range=["#94a3b8", "#2563eb"])),
+        strokeDash=alt.StrokeDash("kind:N", legend=None,
+                                  scale=alt.Scale(domain=["Ideal", "Actual"], range=[[6, 4], [1, 0]])),
+    ).properties(height=260)
+    return chart.configure(background="#ffffff")
+
+
+def velocity_chart(project_id):
+    rows = []
+    sprints = db.query("SELECT * FROM sprints WHERE project_id = ? AND status = 'Completed' ORDER BY id", (project_id,))
+    for sprint in sprints:
+        done = db.query("SELECT points FROM tasks WHERE sprint_id = ? AND status = 'Done'", (sprint["id"],))
+        rows.append({"sprint": sprint["name"], "points": sum([t["points"] for t in done])})
+    if len(rows) == 0:
+        return None
+    chart = alt.Chart(pd.DataFrame(rows)).mark_bar(cornerRadiusEnd=4, color="#2563eb").encode(
+        x=alt.X("sprint:N", title=None, axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("points:Q", title="Story points finished"),
+    ).properties(height=260)
+    return chart.configure(background="#ffffff")
+
+
+def dashboard_tab(project, tasks, members, hours_per_point, sprint):
     done = [t for t in tasks if t["status"] == "Done"]
     left = [t for t in tasks if t["status"] != "Done"]
     hours_left = round(sum([t["points"] for t in left]) * hours_per_point, 1)
+    weekly_hours = sum([m["hours_per_week"] for m in members])
 
     first, second = st.columns([3, 2])
     with first:
@@ -240,12 +394,31 @@ def dashboard_tab(tasks, members, hours_per_point, hours_per_week):
             elif hours_left == 0:
                 st.markdown('<div class="big">All done 🎉</div>', unsafe_allow_html=True)
             else:
-                weeks = hours_left / (len(members) * hours_per_week)
+                weeks = hours_left / weekly_hours
                 finish = datetime.now() + timedelta(days=math.ceil(weeks * 7))
                 st.markdown('<div class="big">' + finish.strftime("%d %b %Y") + "</div>", unsafe_allow_html=True)
                 st.markdown('<div class="muted">about ' + str(round(weeks, 1)) + " weeks for " + str(len(members))
-                            + " people working " + str(int(hours_per_week)) + " hours a week each.</div>",
+                            + " people working " + str(int(weekly_hours)) + " hours a week together.</div>",
                             unsafe_allow_html=True)
+
+    sprint_col, velocity_col = st.columns(2)
+    with sprint_col:
+        with st.container(key="panel-burndown"):
+            if sprint is not None and sprint["status"] == "Active":
+                st.markdown('<div class="section-title">Burndown: ' + sprint["name"] + "</div>", unsafe_allow_html=True)
+                st.altair_chart(burndown_chart(sprint, tasks, hours_per_point))
+            else:
+                st.markdown('<div class="section-title">Burndown</div><div class="muted">Start a sprint on the Sprint planning tab to see its burndown chart.</div>',
+                            unsafe_allow_html=True)
+    with velocity_col:
+        with st.container(key="panel-velocity"):
+            st.markdown('<div class="section-title">Velocity</div>', unsafe_allow_html=True)
+            chart = velocity_chart(project["id"])
+            if chart is None:
+                st.markdown('<div class="muted">Complete a sprint to see how many story points your team finishes per sprint.</div>',
+                            unsafe_allow_html=True)
+            else:
+                st.altair_chart(chart)
 
     if len(tasks) == 0:
         return
@@ -275,12 +448,13 @@ def dashboard_tab(tasks, members, hours_per_point, hours_per_week):
             ).properties(height=260)
             st.altair_chart(workload.configure(background="#ffffff"))
 
-    if len(done) > 0:
+    done_tasks = [t for t in tasks if t["status"] == "Done"]
+    if len(done_tasks) > 0:
         with st.container(key="panel-accuracy"):
             st.markdown('<div class="section-title">Estimated versus actual hours (finished tasks)</div>',
                         unsafe_allow_html=True)
             rows = []
-            for t in done:
+            for t in done_tasks:
                 rows.append({"task": t["title"][:28], "kind": "Estimated", "hours": t["points"] * hours_per_point})
                 rows.append({"task": t["title"][:28], "kind": "Actual", "hours": t["actual_hours"]})
             accuracy = alt.Chart(pd.DataFrame(rows)).mark_bar(cornerRadiusEnd=4).encode(
@@ -293,13 +467,84 @@ def dashboard_tab(tasks, members, hours_per_point, hours_per_week):
             st.altair_chart(accuracy.configure(background="#ffffff"))
 
 
-def board_tab(tasks, hours_per_point):
-    if len(tasks) == 0:
-        st.info("No tasks yet. Open the Add task tab to create the first one.")
+def sprint_tab(project, tasks, members, hours_per_point, sprint):
+    backlog = [t for t in tasks if t["sprint_id"] is None and t["status"] != "Done"]
+    backlog = sorted(backlog, key=lambda t: (PRIORITY_ORDER.get(t["priority"], 1), t["id"]))
+
+    if sprint is None:
+        with st.container(key="panel-newsprint"):
+            st.markdown('<div class="section-title">Create your first sprint</div><div class="muted">A sprint is a short work period, usually one to four weeks.</div>',
+                        unsafe_allow_html=True)
+            st.text_input("Sprint name", key="sprint_name")
+            columns = st.columns(2)
+            columns[0].date_input("Start date", key="sprint_start")
+            columns[1].date_input("End date", key="sprint_end")
+            st.button("Create sprint", type="primary", on_click=create_sprint, args=(project["id"],))
+            if st.session_state.get("sprint_note"):
+                st.info(st.session_state["sprint_note"])
+        return
+
+    capacity = sprint_capacity(sprint, members)
+    in_sprint = [t for t in tasks if t["sprint_id"] == sprint["id"]]
+    planned = sum([t["points"] for t in in_sprint]) * hours_per_point
+    start = date.fromisoformat(sprint["start_date"])
+    end = date.fromisoformat(sprint["end_date"])
+
+    with st.container(key="panel-sprint"):
+        status_color = "#d1fae5;color:#047857" if sprint["status"] == "Active" else "#fef3c7;color:#b45309"
+        st.markdown('<div class="sprint-title">' + sprint["name"] + ' <span class="badge" style="background:' + status_color + '">'
+                    + sprint["status"] + "</span></div>"
+                    + '<div class="muted">' + start.strftime("%d %b") + " to " + end.strftime("%d %b %Y") + ", "
+                    + str(working_days(start, end)) + " working days</div>", unsafe_allow_html=True)
+        st.markdown(ui.capacity_bar(planned, capacity), unsafe_allow_html=True)
+        buttons = st.columns([1, 1, 3])
+        if sprint["status"] == "Planned":
+            buttons[0].button("▶ Start sprint", type="primary", on_click=start_sprint, args=(sprint["id"], project["id"]))
+        else:
+            buttons[0].button("✔ Complete sprint", type="primary", on_click=complete_sprint, args=(sprint["id"],))
+        buttons[1].button("✨ Suggest tasks", on_click=suggest_sprint,
+                          args=(sprint["id"], project["id"], capacity, hours_per_point))
+        if st.session_state.get("sprint_note"):
+            st.info(st.session_state["sprint_note"])
+
+    left, right = st.columns(2)
+    with left:
+        st.markdown(ui.column_header("To Do", len(backlog)).replace("To Do", "Backlog"), unsafe_allow_html=True)
+        if len(backlog) == 0:
+            st.caption("The backlog is empty. Add tasks on the Add task tab.")
+        for task in backlog:
+            show_sprint_row(task, hours_per_point, sprint["id"], False)
+    with right:
+        st.markdown(ui.column_header("In Progress", len(in_sprint)).replace("In Progress", "In this sprint"), unsafe_allow_html=True)
+        if len(in_sprint) == 0:
+            st.caption("No tasks in this sprint yet. Add some from the backlog, or press Suggest tasks.")
+        for task in in_sprint:
+            show_sprint_row(task, hours_per_point, sprint["id"], True)
+
+    if sprint["status"] == "Completed":
+        return
+    with st.expander("Create another sprint"):
+        st.text_input("Sprint name", key="sprint_name")
+        columns = st.columns(2)
+        columns[0].date_input("Start date", key="sprint_start")
+        columns[1].date_input("End date", key="sprint_end")
+        st.button("Create sprint", on_click=create_sprint, args=(project["id"],), key="create_second")
+
+
+def board_tab(tasks, hours_per_point, sprint):
+    shown = tasks
+    if sprint is not None and sprint["status"] == "Active":
+        scope = st.radio("Show", ["Active sprint", "All tasks"], horizontal=True, key="board_scope")
+        if scope == "Active sprint":
+            shown = [t for t in tasks if t["sprint_id"] == sprint["id"]]
+    elif len(tasks) > 0:
+        st.caption("No active sprint, so all tasks are shown. Start a sprint on the Sprint planning tab.")
+    if len(shown) == 0:
+        st.info("No tasks to show yet. Add tasks, then plan them into a sprint.")
     board = st.columns(3)
     for column, status in zip(board, STATUSES):
         with column:
-            mine = [t for t in tasks if t["status"] == status]
+            mine = [t for t in shown if t["status"] == status]
             st.markdown(ui.column_header(status, len(mine)), unsafe_allow_html=True)
             for task in mine:
                 show_card(task, hours_per_point)
@@ -314,16 +559,21 @@ def add_task_tab(dataset, members):
         st.button("✨ Suggest estimate with AI", on_click=suggest_estimate, args=(dataset,))
         if st.session_state.get("suggestion_note"):
             st.info(st.session_state["suggestion_note"])
-        columns = st.columns(2)
+        columns = st.columns(3)
         columns[0].number_input("Story points (change it if you disagree)", min_value=0.5, step=0.5, key="new_points")
-        columns[1].selectbox("Assign to", options=[None] + list(names.keys()),
+        columns[1].selectbox("Priority", PRIORITIES, key="new_priority")
+        columns[2].selectbox("Assign to", options=[None] + list(names.keys()),
                              format_func=lambda i: "Unassigned" if i is None else names[i], key="new_assignee")
+        due_columns = st.columns([1, 2])
+        due_columns[0].checkbox("Set a due date", key="new_has_due")
+        if st.session_state["new_has_due"]:
+            due_columns[1].date_input("Due date", key="new_due")
         st.button("Add task", type="primary", on_click=add_task)
         if st.session_state.get("added_note"):
             st.success(st.session_state["added_note"])
 
 
-def team_tab(members, tasks, hours_per_point):
+def team_tab(user, members, tasks, hours_per_point):
     st.info("Teammates join by creating an account with your workspace invite code. Admins can find the code in the sidebar.")
     grid = st.columns(3)
     for index, m in enumerate(members):
@@ -331,8 +581,21 @@ def team_tab(members, tasks, hours_per_point):
         finished = [t for t in mine if t["status"] == "Done"]
         spent = round(sum([t["actual_hours"] for t in finished]), 1)
         left = round(sum([t["points"] for t in mine if t["status"] != "Done"]) * hours_per_point, 1)
-        grid[index % 3].markdown(ui.member_card(m["name"], m["team_role"], len(mine), len(finished), spent, left),
-                                 unsafe_allow_html=True)
+        grid[index % 3].markdown(ui.member_card(m["name"], m["team_role"], len(mine), len(finished), spent, left,
+                                                m["hours_per_week"]), unsafe_allow_html=True)
+
+    with st.container(key="panel-capacity"):
+        st.markdown('<div class="section-title">Weekly capacity</div><div class="muted">How many hours a week a person can work on this project. Sprint capacity is worked out from these hours.</div>',
+                    unsafe_allow_html=True)
+        if user["is_admin"] == 1:
+            choices = {m["id"]: m["name"] for m in members}
+            person = st.selectbox("Person", list(choices.keys()), format_func=lambda i: choices[i], key="capacity_person")
+        else:
+            person = user["id"]
+        current = [m for m in members if m["id"] == person][0]["hours_per_week"]
+        st.number_input("Hours per week", min_value=1.0, max_value=80.0, value=float(current), step=1.0,
+                        key="capacity" + str(person))
+        st.button("Save capacity", on_click=set_capacity, args=(person,))
 
 
 def main_app(user):
@@ -359,11 +622,9 @@ def main_app(user):
                                    index=dataset_names.index(project["dataset_project"]), key="dataset" + pid)
     hours_per_point = st.sidebar.number_input("Hours per story point", min_value=0.5, max_value=40.0,
                                               value=float(project["hours_per_point"]), step=0.5, key="hpp" + pid)
-    hours_per_week = st.sidebar.number_input("Working hours per person per week", min_value=1.0, max_value=80.0,
-                                             value=float(project["hours_per_week"]), step=1.0, key="hpw" + pid)
-    if (dataset, hours_per_point, hours_per_week) != (project["dataset_project"], project["hours_per_point"], project["hours_per_week"]):
-        db.run("UPDATE projects SET dataset_project = ?, hours_per_point = ?, hours_per_week = ? WHERE id = ?",
-               (dataset, hours_per_point, hours_per_week, project["id"]))
+    if (dataset, hours_per_point) != (project["dataset_project"], project["hours_per_point"]):
+        db.run("UPDATE projects SET dataset_project = ?, hours_per_point = ? WHERE id = ?",
+               (dataset, hours_per_point, project["id"]))
 
     if user["is_admin"] == 1:
         st.sidebar.markdown('<div class="note">Invite teammates: share this code when they create their account.<br><b style="font-size:1.1rem;letter-spacing:2px">'
@@ -374,25 +635,42 @@ def main_app(user):
     st.sidebar.write("")
     st.sidebar.button("Log out", on_click=log_out)
 
-    if "new_points" not in st.session_state:
-        st.session_state["new_points"] = 3.0
+    defaults = {
+        "new_points": 3.0,
+        "new_priority": "Medium",
+        "new_has_due": False,
+        "new_due": date.today() + timedelta(days=7),
+        "sprint_name": "Sprint 1",
+        "sprint_start": date.today(),
+        "sprint_end": date.today() + timedelta(days=13),
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
     members = db.list_users(org["id"])
     tasks = get_tasks(project["id"])
+    sprint = current_sprint(project["id"])
+    sprint_tag = "No active sprint"
+    if sprint is not None:
+        sprint_tag = sprint["name"] + " (" + sprint["status"].lower() + ")"
 
     st.markdown(ui.hero("AI-assisted effort estimation and sprint planning for Agile teams.",
-                        [org["name"], project["name"]]), unsafe_allow_html=True)
+                        [org["name"], project["name"], sprint_tag]), unsafe_allow_html=True)
     stats_row(tasks, hours_per_point)
 
-    tab_dashboard, tab_board, tab_add, tab_team = st.tabs(["📊 Dashboard", "🗂 Board", "➕ Add task", "👥 Team"])
+    labels = ["📊 Dashboard", "🗂 Board", "🏃 Sprint planning", "➕ Add task", "👥 Team"]
+    tab_dashboard, tab_board, tab_sprint, tab_add, tab_team = st.tabs(labels)
     with tab_dashboard:
-        dashboard_tab(tasks, members, hours_per_point, hours_per_week)
+        dashboard_tab(project, tasks, members, hours_per_point, sprint)
     with tab_board:
-        board_tab(tasks, hours_per_point)
+        board_tab(tasks, hours_per_point, sprint)
+    with tab_sprint:
+        sprint_tab(project, tasks, members, hours_per_point, sprint)
     with tab_add:
         add_task_tab(dataset, members)
     with tab_team:
-        team_tab(members, tasks, hours_per_point)
+        team_tab(user, members, tasks, hours_per_point)
 
 
 current_user = None

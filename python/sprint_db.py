@@ -25,6 +25,12 @@ def query(sql, params=()):
     return rows
 
 
+def add_column_if_missing(table, column, definition):
+    names = [row["name"] for row in query("PRAGMA table_info(" + table + ")")]
+    if column not in names:
+        run("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition)
+
+
 def setup_database():
     run("CREATE TABLE IF NOT EXISTS organizations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, "
         "kind TEXT, invite_code TEXT UNIQUE, created_at TEXT)")
@@ -36,6 +42,12 @@ def setup_database():
     run("CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, "
         "title TEXT, description TEXT, points REAL, assignee_id INTEGER, status TEXT, "
         "started_at TEXT, finished_at TEXT, actual_hours REAL)")
+    run("CREATE TABLE IF NOT EXISTS sprints (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, "
+        "name TEXT, start_date TEXT, end_date TEXT, status TEXT, created_at TEXT)")
+    add_column_if_missing("tasks", "priority", "TEXT DEFAULT 'Medium'")
+    add_column_if_missing("tasks", "due_date", "TEXT")
+    add_column_if_missing("tasks", "sprint_id", "INTEGER")
+    add_column_if_missing("users", "hours_per_week", "REAL DEFAULT 20")
 
 
 def hash_password(password, salt=None):
