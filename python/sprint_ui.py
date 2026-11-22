@@ -12,6 +12,8 @@ ROLE_STYLES = {
 
 PRIORITY_STYLES = {"High": ("#fee2e2", "#b91c1c"), "Medium": ("#fef3c7", "#b45309"), "Low": ("#dcfce7", "#15803d")}
 
+RISK_STYLES = {"Low risk": ("#d1fae5", "#047857"), "Medium risk": ("#fef3c7", "#b45309"), "High risk": ("#fee2e2", "#b91c1c")}
+
 STATUS_COLORS = {"To Do": "#94a3b8", "In Progress": "#f59e0b", "Done": "#10b981"}
 
 CSS = """
@@ -252,6 +254,12 @@ def pill(text, good=False, bad=False):
 def priority_badge(priority):
     background, color = PRIORITY_STYLES.get(priority, ("#e2e8f0", "#334155"))
     return '<span class="badge" style="background:' + background + ";color:" + color + '">' + html.escape(priority) + "</span>"
+
+
+def risk_badge(level):
+    background, color = RISK_STYLES.get(level, ("#e2e8f0", "#334155"))
+    return ('<span class="badge" style="background:' + background + ";color:" + color + ';font-size:0.85rem;padding:4px 14px">'
+            + html.escape(level) + "</span>")
 
 
 def capacity_bar(planned, capacity):

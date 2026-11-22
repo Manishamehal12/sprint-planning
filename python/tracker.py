@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 import sprint_db as db
+import sprint_risk as risk
 import sprint_ui as ui
 from estimator import estimate_task, project_names
 
@@ -14,6 +15,12 @@ STATUSES = ["To Do", "In Progress", "Done"]
 STATUS_KEYS = {"To Do": "todo", "In Progress": "progress", "Done": "done"}
 PRIORITIES = ["High", "Medium", "Low"]
 PRIORITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
+SAFETY_LEVELS = {
+    "Fill the capacity (risky)": None,
+    "Aim for a 70% chance": 0.7,
+    "Aim for an 80% chance": 0.8,
+    "Aim for a 90% chance": 0.9,
+}
 ACCOUNT_TYPES = ["Company", "School or college", "Student project", "Freelancer", "Other"]
 ORG_LABELS = {
     "Company": "Company name",
@@ -251,19 +258,33 @@ def remove_from_sprint(task_id):
     db.run("UPDATE tasks SET sprint_id = NULL WHERE id = ?", (task_id,))
 
 
+def history_ratios(project_id, hours_per_point):
+    finished = db.query("SELECT points, actual_hours FROM tasks WHERE project_id = ? AND status = 'Done'", (project_id,))
+    return risk.ratios_from_history(finished, hours_per_point)
+
+
 def suggest_sprint(sprint_id, project_id, capacity, hours_per_point):
-    in_sprint = db.query("SELECT points FROM tasks WHERE sprint_id = ?", (sprint_id,))
-    used = sum([t["points"] for t in in_sprint]) * hours_per_point
+    target = SAFETY_LEVELS[st.session_state["safety_level"]]
+    ratios = history_ratios(project_id, hours_per_point)
+    in_sprint = db.query("SELECT * FROM tasks WHERE sprint_id = ?", (sprint_id,))
+    done_hours = sum([t["actual_hours"] for t in in_sprint if t["status"] == "Done"])
+    hours_list = [t["points"] * hours_per_point for t in in_sprint if t["status"] != "Done"]
     backlog = db.query("SELECT * FROM tasks WHERE project_id = ? AND sprint_id IS NULL AND status != 'Done'", (project_id,))
     ordered = sorted(backlog, key=lambda t: (PRIORITY_ORDER.get(t["priority"], 1), t["id"]))
     added = 0
     for task in ordered:
         hours = task["points"] * hours_per_point
-        if used + hours <= capacity:
+        if target is None:
+            fits = done_hours + sum(hours_list) + hours <= capacity
+        else:
+            fits = risk.chance_of_fitting(hours_list + [hours], done_hours, capacity, ratios) >= target
+        if fits:
             db.run("UPDATE tasks SET sprint_id = ? WHERE id = ?", (sprint_id, task["id"]))
-            used = used + hours
+            hours_list.append(hours)
             added = added + 1
-    st.session_state["sprint_note"] = "Added " + str(added) + " tasks in priority order until the capacity was full."
+    chance = risk.chance_of_fitting(hours_list, done_hours, capacity, ratios)
+    st.session_state["sprint_note"] = ("Added " + str(added) + " tasks in priority order. Estimated chance of finishing within capacity: "
+                                       + str(int(round(chance * 100))) + "%.")
 
 
 def set_capacity(user_id):
@@ -467,6 +488,78 @@ def dashboard_tab(project, tasks, members, hours_per_point, sprint):
             st.altair_chart(accuracy.configure(background="#ffffff"))
 
 
+def risk_chart(totals, capacity):
+    low = min(totals)
+    high = max(totals)
+    count = 24
+    width = (high - low) / count if high > low else 1
+    counts = [0] * count
+    for total in totals:
+        index = min(int((total - low) / width), count - 1)
+        counts[index] = counts[index] + 1
+    rows = []
+    for i in range(count):
+        start = low + i * width
+        side = "Fits in capacity" if start + width / 2 <= capacity else "Over capacity"
+        rows.append({"start": start, "end": start + width, "runs": counts[i], "side": side})
+    bars = alt.Chart(pd.DataFrame(rows)).mark_bar().encode(
+        x=alt.X("start:Q", title="Total hours the sprint might really take",
+                scale=alt.Scale(domain=[max(0, min(low, capacity) * 0.9), max(high, capacity) * 1.05])),
+        x2="end:Q",
+        y=alt.Y("runs:Q", title="Out of " + str(len(totals)) + " simulated sprints"),
+        y2=alt.datum(0),
+        color=alt.Color("side:N", legend=alt.Legend(title=None),
+                        scale=alt.Scale(domain=["Fits in capacity", "Over capacity"], range=["#10b981", "#ef4444"])),
+    )
+    line = alt.Chart(pd.DataFrame({"capacity": [capacity]})).mark_rule(strokeDash=[6, 4], color="#0f172a", size=2).encode(x="capacity:Q")
+    return (bars + line).properties(height=230).configure(background="#ffffff")
+
+
+def risk_panel(project, in_sprint, capacity, hours_per_point):
+    ratios = history_ratios(project["id"], hours_per_point)
+    pending = [t for t in in_sprint if t["status"] != "Done"]
+    done_hours = sum([t["actual_hours"] for t in in_sprint if t["status"] == "Done"])
+    pending_hours = [t["points"] * hours_per_point for t in pending]
+
+    with st.container(key="panel-risk"):
+        st.markdown('<div class="section-title">Sprint risk</div>', unsafe_allow_html=True)
+        if len(in_sprint) == 0:
+            st.markdown('<div class="muted">Add tasks to the sprint to see the chance that it finishes within its capacity.</div>',
+                        unsafe_allow_html=True)
+            return
+        summary = risk.risk_summary(pending_hours, done_hours, capacity, ratios)
+        left, right = st.columns([2, 3])
+        with left:
+            st.markdown('<div class="big">' + str(int(round(summary["chance"] * 100))) + "% chance</div>"
+                        + ui.risk_badge(summary["level"]), unsafe_allow_html=True)
+            st.markdown('<div class="muted" style="margin-top:10px">of finishing within the ' + str(round(capacity, 1))
+                        + " hour capacity. A typical outcome is " + str(round(summary["median_hours"], 1))
+                        + " hours, and 8 times out of 10 the sprint needs " + str(round(summary["p80_hours"], 1))
+                        + " hours or less.</div>", unsafe_allow_html=True)
+            if summary["enough_history"]:
+                st.caption("Based on " + str(summary["history_count"]) + " finished tasks. A typical finished task took "
+                           + str(round(summary["median_ratio"], 2)) + " times its estimate.")
+            else:
+                st.caption("Only " + str(summary["history_count"]) + " finished tasks so far, which is too few to learn from. "
+                           "For now the app assumes estimates are typically off by about 50 percent. Finish more tasks to make this accurate.")
+        with right:
+            st.altair_chart(risk_chart(summary["totals"], capacity))
+
+        if summary["chance"] < 0.8:
+            movable = [t for t in pending if t["status"] == "To Do"]
+            fixed = [t["points"] * hours_per_point for t in pending if t["status"] != "To Do"]
+            ordered = sorted(movable, key=lambda t: (-PRIORITY_ORDER.get(t["priority"], 1), -t["points"]))
+            candidates = [(t["id"], t["points"] * hours_per_point) for t in ordered]
+            removed = risk.tasks_to_defer(candidates, fixed, done_hours, capacity, ratios, 0.8)
+            if len(removed) > 0 and len(removed) < len(candidates) + 1:
+                titles = {t["id"]: t["title"] for t in movable}
+                names = ", ".join([titles[i] + " (" + str(round(h, 1)) + " h)" for i, h in removed])
+                st.info("To reach an 80% chance, consider moving these to the next sprint: " + names + ".")
+        st.caption("How this works: the sprint is replayed 2,000 times. In each replay every unfinished task takes its estimate "
+                   "multiplied by a ratio drawn from your finished tasks (actual hours divided by estimated hours). "
+                   "The chance is the share of replays that stay within the capacity.")
+
+
 def sprint_tab(project, tasks, members, hours_per_point, sprint):
     backlog = [t for t in tasks if t["sprint_id"] is None and t["status"] != "Done"]
     backlog = sorted(backlog, key=lambda t: (PRIORITY_ORDER.get(t["priority"], 1), t["id"]))
@@ -497,15 +590,19 @@ def sprint_tab(project, tasks, members, hours_per_point, sprint):
                     + '<div class="muted">' + start.strftime("%d %b") + " to " + end.strftime("%d %b %Y") + ", "
                     + str(working_days(start, end)) + " working days</div>", unsafe_allow_html=True)
         st.markdown(ui.capacity_bar(planned, capacity), unsafe_allow_html=True)
-        buttons = st.columns([1, 1, 3])
+        buttons = st.columns([1, 1, 2])
         if sprint["status"] == "Planned":
             buttons[0].button("▶ Start sprint", type="primary", on_click=start_sprint, args=(sprint["id"], project["id"]))
         else:
             buttons[0].button("✔ Complete sprint", type="primary", on_click=complete_sprint, args=(sprint["id"],))
         buttons[1].button("✨ Suggest tasks", on_click=suggest_sprint,
                           args=(sprint["id"], project["id"], capacity, hours_per_point))
+        buttons[2].selectbox("How full should Suggest tasks make the sprint?", list(SAFETY_LEVELS.keys()),
+                             key="safety_level", label_visibility="collapsed")
         if st.session_state.get("sprint_note"):
             st.info(st.session_state["sprint_note"])
+
+    risk_panel(project, in_sprint, capacity, hours_per_point)
 
     left, right = st.columns(2)
     with left:
@@ -643,6 +740,7 @@ def main_app(user):
         "sprint_name": "Sprint 1",
         "sprint_start": date.today(),
         "sprint_end": date.today() + timedelta(days=13),
+        "safety_level": "Aim for an 80% chance",
     }
     for key, value in defaults.items():
         if key not in st.session_state:
