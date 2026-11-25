@@ -126,6 +126,59 @@ section[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid 
 .user-chip .mail { color: #64748b; font-size: 0.78rem; }
 .workspace-box { background: #f1f5f9; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.82rem; color: #475569; }
 .workspace-box b { color: #0f172a; font-size: 0.95rem; }
+button[data-testid="stPopoverButton"] { width: 100%; border-radius: 12px; font-weight: 600; background: #ffffff; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.08); }
+.crumbs { display: flex; align-items: center; gap: 10px; color: #475569; font-size: 0.95rem; padding: 8px 2px; }
+.crumbs b { color: #0f172a; }
+.crumbs .sep { color: #cbd5e1; }
+.profile-top { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.profile-top .pname { font-weight: 800; font-size: 1.15rem; color: #0f172a; line-height: 1.2; }
+.profile-top .pmail { color: #64748b; font-size: 0.85rem; }
+.profile-row { display: flex; justify-content: space-between; gap: 18px; padding: 8px 0; border-top: 1px solid #f1f5f9; font-size: 0.88rem; }
+.profile-row span { color: #64748b; }
+.profile-row b { color: #0f172a; text-align: right; }
+</style>
+"""
+
+HEADER_CSS = """
+<style>
+header[data-testid="stHeader"] { display: none; }
+[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"] { display: none; }
+section[data-testid="stSidebar"] {
+    background: #ffffff; border-right: 1px solid #e2e8f0; box-shadow: 6px 0 28px rgba(15, 23, 42, 0.08);
+}
+section[data-testid="stSidebar"] > div { padding-top: 0.5rem; }
+.block-container { padding-top: 5.6rem; }
+[class*="st-key-appheader"] {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 999; background: #ffffff;
+    padding: 10px 36px; border-bottom: 1px solid #e2e8f0; box-shadow: 0 2px 16px rgba(15, 23, 42, 0.07);
+}
+[class*="st-key-appheader"] [data-testid="stHorizontalBlock"] { align-items: center; max-width: 1280px; margin: 0 auto; gap: 0.4rem; }
+[class*="st-key-nav_"] button {
+    background: transparent; border: none; color: #475569; font-weight: 600; width: 100%; border-radius: 10px; white-space: nowrap;
+}
+[class*="st-key-nav_"] button:hover { background: #eff6ff; color: #1d4ed8; }
+[class*="st-key-nav_"] button[kind="primary"] { background: #2563eb; color: #ffffff; }
+[class*="st-key-menubutton"] button { width: 100%; white-space: nowrap; border-radius: 12px; font-weight: 600; background: #ffffff; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.08); }
+[class*="st-key-appheader"] button[data-testid="stPopoverButton"] { white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand svg { flex-shrink: 0; }
+.brand .title { font-weight: 800; font-size: 1.25rem; color: #0f172a; white-space: nowrap; }
+.crumb-line { color: #64748b; font-size: 0.85rem; margin-bottom: 6px; }
+.crumb-line b { color: #334155; }
+.page-head { margin: 2px 0 16px 0; }
+.page-head h2 { font-size: 1.7rem; font-weight: 800; color: #0f172a; margin: 0; padding: 0; letter-spacing: -0.4px; }
+.page-head p { color: #64748b; margin: 4px 0 0 0; font-size: 0.98rem; }
+.drawer-title { font-weight: 800; font-size: 1.05rem; color: #0f172a; margin: 4px 0 8px 0; }
+.help-box { font-size: 0.88rem; color: #334155; line-height: 1.5; }
+</style>
+"""
+
+MENU_OPEN_CSS = """
+<style>
+section[data-testid="stSidebar"] {
+    position: fixed !important; top: 0; left: 0; height: 100vh; width: 360px !important; min-width: 360px !important;
+    z-index: 1000001; overflow-y: auto;
+}
 </style>
 """
 
@@ -213,6 +266,34 @@ def user_chip(name, email, role, is_admin):
         badges = badges + ' <span class="badge" style="background:#fee2e2;color:#b91c1c">Admin</span>'
     return ('<div class="user-chip">' + avatar(name, 40) + '<div><div class="who">' + html.escape(name)
             + '</div><div class="mail">' + html.escape(email) + "</div></div></div>" + badges)
+
+
+def brand_block():
+    return '<div class="brand">' + LOGO_SVG + '<div class="title">Sprint Planner</div></div>'
+
+
+def page_head(title, subtitle, org_name, project_name, sprint_text):
+    return ('<div class="crumb-line">🏢 <b>' + html.escape(org_name) + "</b> &nbsp;/&nbsp; 📁 " + html.escape(project_name)
+            + " &nbsp;·&nbsp; " + html.escape(sprint_text) + '</div><div class="page-head"><h2>' + html.escape(title)
+            + "</h2><p>" + html.escape(subtitle) + "</p></div>")
+
+
+def crumbs(org_name, project_name):
+    return ('<div class="crumbs">🏢 <b>' + html.escape(org_name) + '</b><span class="sep">/</span>📁 '
+            + html.escape(project_name) + "</div>")
+
+
+def profile_card(user, org, project_name):
+    badges = role_badge(user["team_role"])
+    if user["is_admin"] == 1:
+        badges = badges + ' <span class="badge" style="background:#fee2e2;color:#b91c1c">Admin</span>'
+    rows = [("Job title", user["job_title"] or "Not set"), ("Team role", user["team_role"]),
+            ("Company or school", org["name"]), ("Account type", org["kind"]), ("Current project", project_name),
+            ("Skills", user["skills"] or "Not set"), ("Weekly hours", str(user["hours_per_week"]))]
+    row_html = "".join(['<div class="profile-row"><span>' + html.escape(label) + "</span><b>" + html.escape(value) + "</b></div>"
+                        for label, value in rows])
+    return ('<div class="profile-top">' + avatar(user["name"], 54) + '<div><div class="pname">' + html.escape(user["name"])
+            + '</div><div class="pmail">' + html.escape(user["email"]) + "</div></div></div>" + badges + row_html)
 
 
 def workspace_box(org_name, kind):

@@ -48,6 +48,8 @@ def setup_database():
     add_column_if_missing("tasks", "due_date", "TEXT")
     add_column_if_missing("tasks", "sprint_id", "INTEGER")
     add_column_if_missing("users", "hours_per_week", "REAL DEFAULT 20")
+    add_column_if_missing("users", "job_title", "TEXT DEFAULT ''")
+    add_column_if_missing("users", "skills", "TEXT DEFAULT ''")
 
 
 def hash_password(password, salt=None):
@@ -71,26 +73,28 @@ def create_project(org_id, name):
                "VALUES (?, ?, 'mesos', 4.0, 20.0, ?)", (org_id, name.strip(), datetime.now().isoformat()))
 
 
-def create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name):
+def create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name, job_title="", skills=""):
     invite_code = secrets.token_hex(4).upper()
     org_id = run("INSERT INTO organizations (name, kind, invite_code, created_at) VALUES (?, ?, ?, ?)",
                  (org_name.strip(), kind, invite_code, datetime.now().isoformat()))
     salt, digest = hash_password(password)
-    user_id = run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at) "
-                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
-                  (name.strip(), email.strip().lower(), salt, digest, team_role, org_id, datetime.now().isoformat()))
+    user_id = run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at, job_title, skills) "
+                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                  (name.strip(), email.strip().lower(), salt, digest, team_role, org_id, datetime.now().isoformat(),
+                   job_title.strip(), skills.strip()))
     create_project(org_id, project_name)
     return user_id
 
 
-def join_workspace_and_user(name, email, password, team_role, invite_code):
+def join_workspace_and_user(name, email, password, team_role, invite_code, job_title="", skills=""):
     orgs = query("SELECT id FROM organizations WHERE invite_code = ?", (invite_code.strip().upper(),))
     if len(orgs) == 0:
         return None
     salt, digest = hash_password(password)
-    return run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at) "
-               "VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
-               (name.strip(), email.strip().lower(), salt, digest, team_role, orgs[0]["id"], datetime.now().isoformat()))
+    return run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at, job_title, skills) "
+               "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+               (name.strip(), email.strip().lower(), salt, digest, team_role, orgs[0]["id"], datetime.now().isoformat(),
+                job_title.strip(), skills.strip()))
 
 
 def login(email, password):

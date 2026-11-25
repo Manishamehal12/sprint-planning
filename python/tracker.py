@@ -11,6 +11,7 @@ import sprint_ui as ui
 from estimator import estimate_task, project_names
 
 ROLES = ["Developer", "Tester", "Designer", "Scrum Master", "Product Owner"]
+PAGES = ["Dashboard", "Board", "Sprint planning", "Add task", "Team"]
 STATUSES = ["To Do", "In Progress", "Done"]
 STATUS_KEYS = {"To Do": "todo", "In Progress": "progress", "Done": "done"}
 PRIORITIES = ["High", "Medium", "Low"]
@@ -30,7 +31,7 @@ ORG_LABELS = {
     "Other": "Organization name",
 }
 
-st.set_page_config(page_title="Sprint Planner", page_icon="✅", layout="wide")
+st.set_page_config(page_title="Sprint Planner", page_icon="✅", layout="wide", initial_sidebar_state="expanded")
 st.markdown(ui.CSS, unsafe_allow_html=True)
 db.setup_database()
 
@@ -45,11 +46,13 @@ def log_out():
         del st.session_state[key]
 
 
-def check_registration(name, email, password, confirm, org_name, project_name, invite, creating):
+def check_registration(name, email, password, confirm, org_name, project_name, invite, creating, job_title):
     if name.strip() == "":
         return "Please enter your full name."
     if "@" not in email or "." not in email.split("@")[-1]:
         return "Please enter a valid email address."
+    if job_title.strip() == "":
+        return "Please enter your job title, for example Software Developer or Student."
     if db.email_taken(email):
         return "An account with this email already exists. Please log in."
     if len(password) < 8:
@@ -94,7 +97,9 @@ def register_form():
     columns = st.columns(2)
     password = columns[0].text_input("Password (8+ characters)", type="password", key="reg_password")
     confirm = columns[1].text_input("Confirm password", type="password", key="reg_confirm")
-    team_role = st.selectbox("Your role in the team", ROLES, key="reg_role")
+    job_title = st.text_input("Your job title (for example Software Developer or Student)", key="reg_title")
+    team_role = st.selectbox("Your role in this project", ROLES, key="reg_role")
+    skills = st.text_input("Your skills (optional, separated by commas)", key="reg_skills")
 
     org_name = ""
     project_name = ""
@@ -108,14 +113,14 @@ def register_form():
         invite = st.text_input("Invite code", key="reg_invite")
 
     if st.button("Create account", type="primary", key="reg_button"):
-        problem = check_registration(name, email, password, confirm, org_name, project_name, invite, creating)
+        problem = check_registration(name, email, password, confirm, org_name, project_name, invite, creating, job_title)
         if problem != "":
             st.error(problem)
         elif creating:
-            start_session(db.create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name))
+            start_session(db.create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name, job_title, skills))
             st.rerun()
         else:
-            user_id = db.join_workspace_and_user(name, email, password, team_role, invite)
+            user_id = db.join_workspace_and_user(name, email, password, team_role, invite, job_title, skills)
             if user_id is None:
                 st.error("That invite code was not found. Please check it with your team admin.")
             else:
@@ -285,6 +290,12 @@ def suggest_sprint(sprint_id, project_id, capacity, hours_per_point):
     chance = risk.chance_of_fitting(hours_list, done_hours, capacity, ratios)
     st.session_state["sprint_note"] = ("Added " + str(added) + " tasks in priority order. Estimated chance of finishing within capacity: "
                                        + str(int(round(chance * 100))) + "%.")
+
+
+def save_profile(user_id):
+    db.run("UPDATE users SET name = ?, job_title = ?, team_role = ?, skills = ? WHERE id = ?",
+           (st.session_state["edit_name"].strip(), st.session_state["edit_title"].strip(),
+            st.session_state["edit_role"], st.session_state["edit_skills"].strip(), user_id))
 
 
 def set_capacity(user_id):
@@ -695,44 +706,194 @@ def team_tab(user, members, tasks, hours_per_point):
         st.button("Save capacity", on_click=set_capacity, args=(person,))
 
 
+def go_to_page(page):
+    st.session_state["page"] = page
+
+
+def toggle_menu():
+    st.session_state["menu_open"] = not st.session_state.get("menu_open", False)
+
+
+def close_menu():
+    st.session_state["menu_open"] = False
+
+
+def pick_project():
+    st.session_state["project_id"] = st.session_state["project_picker"]
+
+
+def get_alerts(tasks, members, sprint, hours_per_point):
+    alerts = []
+    for task in tasks:
+        if task["due_date"] and task["status"] != "Done" and date.fromisoformat(task["due_date"]) < date.today():
+            alerts.append("⚠️ Overdue: " + task["title"])
+        if task["status"] == "In Progress" and task["started_at"]:
+            days = (datetime.now() - datetime.fromisoformat(task["started_at"])).days
+            if days >= 3:
+                alerts.append("⏳ In progress for " + str(days) + " days: " + task["title"])
+    if sprint is not None:
+        in_sprint = [t for t in tasks if t["sprint_id"] == sprint["id"]]
+        planned = sum([t["points"] for t in in_sprint]) * hours_per_point
+        capacity = sprint_capacity(sprint, members)
+        if planned > capacity:
+            alerts.append("📈 " + sprint["name"] + " plans " + str(round(planned, 1)) + " h but has " + str(round(capacity, 1)) + " h of capacity")
+        unassigned = [t for t in in_sprint if t["assignee_id"] is None and t["status"] != "Done"]
+        if len(unassigned) > 0:
+            alerts.append("👤 " + str(len(unassigned)) + " tasks in the sprint have nobody assigned")
+    return alerts
+
+
+def alerts_menu(alerts):
+    label = "🔔 " + str(len(alerts)) if len(alerts) > 0 else "🔔"
+    with st.popover(label):
+        st.markdown('<div class="section-title">Notifications</div>', unsafe_allow_html=True)
+        if len(alerts) == 0:
+            st.markdown('<div class="muted">Nothing needs your attention. 🎉</div>', unsafe_allow_html=True)
+        for alert in alerts:
+            st.markdown("- " + alert)
+
+
+def tasks_to_csv(tasks, hours_per_point):
+    rows = []
+    for t in tasks:
+        rows.append({
+            "title": t["title"], "description": t["description"], "points": t["points"], "priority": t["priority"],
+            "status": t["status"], "assignee": t["member_name"] or "", "due_date": t["due_date"] or "",
+            "estimated_hours": round(t["points"] * hours_per_point, 1), "actual_hours": t["actual_hours"] or "",
+        })
+    return pd.DataFrame(rows).to_csv(index=False)
+
+
+def import_tasks(uploaded_file, project_id):
+    data = pd.read_csv(uploaded_file)
+    data.columns = [str(c).strip().lower() for c in data.columns]
+    if "title" not in data.columns:
+        return 0, "The file needs a column called title."
+    count = 0
+    for index, row in data.iterrows():
+        title = str(row["title"]).strip()
+        if title == "" or title.lower() == "nan":
+            continue
+        points = 3.0
+        if "points" in data.columns and pd.notna(row["points"]):
+            points = float(row["points"])
+        priority = "Medium"
+        if "priority" in data.columns and str(row["priority"]).strip().title() in PRIORITIES:
+            priority = str(row["priority"]).strip().title()
+        description = ""
+        if "description" in data.columns and pd.notna(row["description"]):
+            description = str(row["description"])
+        db.run("INSERT INTO tasks (project_id, title, description, points, status, priority) VALUES (?, ?, ?, ?, 'To Do', ?)",
+               (project_id, title, description, points, priority))
+        count = count + 1
+    return count, ""
+
+
+def drawer(user, org, projects, project, tasks, members, hours_per_point):
+    dataset = project["dataset_project"]
+    with st.sidebar:
+        top = st.columns([3, 1])
+        top[0].markdown('<div class="drawer-title">My account</div>', unsafe_allow_html=True)
+        top[1].button("✕", key="close_menu", on_click=close_menu)
+        st.markdown(ui.profile_card(user, org, project["name"]), unsafe_allow_html=True)
+        st.write("")
+
+        with st.expander("✏️  Edit profile"):
+            st.text_input("Name", value=user["name"], key="edit_name")
+            st.text_input("Job title", value=user["job_title"] or "", key="edit_title")
+            st.selectbox("Role in this project", ROLES, index=ROLES.index(user["team_role"]), key="edit_role")
+            st.text_input("Skills (separated by commas)", value=user["skills"] or "", key="edit_skills")
+            st.button("Save profile", type="primary", on_click=save_profile, args=(user["id"],))
+
+        with st.expander("⚙️  Settings"):
+            names = {p["id"]: p["name"] for p in projects}
+            ids = [p["id"] for p in projects]
+            st.selectbox("Project", ids, index=ids.index(project["id"]), format_func=lambda i: names[i],
+                         key="project_picker", on_change=pick_project)
+            st.text_input("Create a new project", key="new_project_name", placeholder="Project name")
+            st.button("Create project", on_click=add_project, args=(org["id"],))
+            pid = str(project["id"])
+            dataset_names = project_names()
+            dataset = st.selectbox("Data the AI learns from", dataset_names,
+                                   index=dataset_names.index(project["dataset_project"]), key="dataset" + pid)
+            hours_per_point = st.number_input("Hours per story point", min_value=0.5, max_value=40.0,
+                                              value=float(project["hours_per_point"]), step=0.5, key="hpp" + pid)
+
+        with st.expander("🧰  Tools"):
+            st.download_button("Download tasks (CSV)", data=tasks_to_csv(tasks, hours_per_point),
+                               file_name="tasks.csv", mime="text/csv")
+            st.markdown('<div class="help-box">Import tasks from a CSV file with the columns title, description, points and priority.</div>',
+                        unsafe_allow_html=True)
+            uploaded = st.file_uploader("CSV file", type="csv", key="import_file", label_visibility="collapsed")
+            if uploaded is not None and st.button("Import tasks"):
+                count, problem = import_tasks(uploaded, project["id"])
+                if problem != "":
+                    st.error(problem)
+                else:
+                    st.session_state["page"] = "Sprint planning"
+                    st.success("Imported " + str(count) + " tasks into the backlog.")
+
+        with st.expander("❓  Help and support"):
+            st.markdown(
+                '<div class="help-box"><b>Getting started</b><br>'
+                "1. Ask teammates to create accounts with your invite code.<br>"
+                "2. Add tasks on the Add task page and review the AI estimate.<br>"
+                "3. Create a sprint on the Sprint planning page and fill it from the backlog.<br>"
+                "4. Start the sprint, then start tasks on the Board and record the hours when you finish them.<br><br>"
+                "<b>What does the sprint risk mean?</b><br>It is the chance that the sprint's tasks fit within the team's capacity, "
+                "based on how far past estimates were off.<br><br>"
+                "<b>How good is the AI estimate?</b><br>In our tests it was not more accurate than the project's typical value, "
+                "so treat it as advice and change it when you know better.</div>", unsafe_allow_html=True)
+            admins = [m for m in members if m["is_admin"] == 1]
+            for admin in admins:
+                st.markdown('<div class="help-box"><b>Workspace admin:</b> ' + admin["name"] + " (" + admin["email"] + ")</div>",
+                            unsafe_allow_html=True)
+            st.markdown("[Report a problem](https://github.com/Manishamehal12/sprint-planning/issues)")
+
+        with st.expander("ℹ️  Details"):
+            st.markdown(
+                '<div class="help-box"><b>Workspace:</b> ' + org["name"] + " (" + org["kind"] + ")<br>"
+                "<b>People:</b> " + str(len(members)) + " &nbsp; <b>Projects:</b> " + str(len(projects)) + "<br>"
+                "<b>AI model:</b> XGBoost per project with text features<br>"
+                "<b>Training data:</b> public story point data from 16 open-source projects<br>"
+                "<b>Version:</b> prototype 0.9</div>", unsafe_allow_html=True)
+            if user["is_admin"] == 1:
+                st.markdown('<div class="note">Invite teammates: share this code when they create their account.<br><b style="font-size:1.1rem;letter-spacing:2px">'
+                            + org["invite_code"] + "</b></div>", unsafe_allow_html=True)
+
+        st.write("")
+        st.button("Log out", type="primary", on_click=log_out, key="logout_button")
+    return dataset, hours_per_point
+
+
+def header(user, alerts):
+    with st.container(key="appheader"):
+        columns = st.columns([2.4, 1.25, 0.95, 1.65, 1.15, 0.95, 0.5, 0.85, 2.15])
+        columns[0].markdown(ui.brand_block(), unsafe_allow_html=True)
+        for index, page in enumerate(PAGES):
+            active = st.session_state["page"] == page
+            columns[1 + index].button(page, key="nav_" + str(index), type="primary" if active else "secondary",
+                                      on_click=go_to_page, args=(page,))
+        with columns[7]:
+            alerts_menu(alerts)
+        with columns[8].container(key="menubutton"):
+            opened = st.session_state.get("menu_open", False)
+            st.button(("✕  " if opened else "☰  ") + user["name"], key="menu_button", on_click=toggle_menu)
+
+
 def main_app(user):
+    st.markdown(ui.HEADER_CSS, unsafe_allow_html=True)
+    if st.session_state.get("menu_open", False):
+        st.markdown(ui.MENU_OPEN_CSS, unsafe_allow_html=True)
     org = db.get_org(user["org_id"])
     projects = db.list_projects(org["id"])
     project_ids = [p["id"] for p in projects]
     if st.session_state.get("project_id") not in project_ids:
         st.session_state["project_id"] = project_ids[0]
-    names = {p["id"]: p["name"] for p in projects}
-
-    st.sidebar.markdown(ui.sidebar_logo(), unsafe_allow_html=True)
-    st.sidebar.markdown(ui.user_chip(user["name"], user["email"], user["team_role"], user["is_admin"] == 1),
-                        unsafe_allow_html=True)
-    st.sidebar.markdown(ui.workspace_box(org["name"], org["kind"]), unsafe_allow_html=True)
-    st.sidebar.selectbox("Project", project_ids, format_func=lambda i: names[i], key="project_id")
-    with st.sidebar.expander("➕ New project"):
-        st.text_input("Project name", key="new_project_name")
-        st.button("Create project", on_click=add_project, args=(org["id"],))
-
-    project = [p for p in db.list_projects(org["id"]) if p["id"] == st.session_state["project_id"]][0]
-    pid = str(project["id"])
-    dataset_names = project_names()
-    dataset = st.sidebar.selectbox("Data the AI learns from", dataset_names,
-                                   index=dataset_names.index(project["dataset_project"]), key="dataset" + pid)
-    hours_per_point = st.sidebar.number_input("Hours per story point", min_value=0.5, max_value=40.0,
-                                              value=float(project["hours_per_point"]), step=0.5, key="hpp" + pid)
-    if (dataset, hours_per_point) != (project["dataset_project"], project["hours_per_point"]):
-        db.run("UPDATE projects SET dataset_project = ?, hours_per_point = ? WHERE id = ?",
-               (dataset, hours_per_point, project["id"]))
-
-    if user["is_admin"] == 1:
-        st.sidebar.markdown('<div class="note">Invite teammates: share this code when they create their account.<br><b style="font-size:1.1rem;letter-spacing:2px">'
-                            + org["invite_code"] + "</b></div>", unsafe_allow_html=True)
-    st.sidebar.markdown('<div class="note">AI estimates are advice for the team to review. In our tests they were not '
-                        "more accurate than a simple project median, so please adjust them when you know better.</div>",
-                        unsafe_allow_html=True)
-    st.sidebar.write("")
-    st.sidebar.button("Log out", on_click=log_out)
+    project = [p for p in projects if p["id"] == st.session_state["project_id"]][0]
 
     defaults = {
+        "page": PAGES[0],
         "new_points": 3.0,
         "new_priority": "Medium",
         "new_has_due": False,
@@ -749,25 +910,40 @@ def main_app(user):
     members = db.list_users(org["id"])
     tasks = get_tasks(project["id"])
     sprint = current_sprint(project["id"])
-    sprint_tag = "No active sprint"
+    hours_per_point = float(project["hours_per_point"])
+    dataset = project["dataset_project"]
+    alerts = get_alerts(tasks, members, sprint, hours_per_point)
+
+    header(user, alerts)
+    if st.session_state.get("menu_open", False):
+        dataset, hours_per_point = drawer(user, org, projects, project, tasks, members, hours_per_point)
+        if (dataset, hours_per_point) != (project["dataset_project"], project["hours_per_point"]):
+            db.run("UPDATE projects SET dataset_project = ?, hours_per_point = ? WHERE id = ?",
+                   (dataset, hours_per_point, project["id"]))
+
+    sprint_text = "No active sprint"
     if sprint is not None:
-        sprint_tag = sprint["name"] + " (" + sprint["status"].lower() + ")"
+        sprint_text = sprint["name"] + " (" + sprint["status"].lower() + ")"
 
-    st.markdown(ui.hero("AI-assisted effort estimation and sprint planning for Agile teams.",
-                        [org["name"], project["name"], sprint_tag]), unsafe_allow_html=True)
-    stats_row(tasks, hours_per_point)
+    def head(title, subtitle):
+        st.markdown(ui.page_head(title, subtitle, org["name"], project["name"], sprint_text), unsafe_allow_html=True)
 
-    labels = ["📊 Dashboard", "🗂 Board", "🏃 Sprint planning", "➕ Add task", "👥 Team"]
-    tab_dashboard, tab_board, tab_sprint, tab_add, tab_team = st.tabs(labels)
-    with tab_dashboard:
+    page = st.session_state["page"]
+    if page == PAGES[0]:
+        head("Dashboard", "How " + project["name"] + " is going.")
+        stats_row(tasks, hours_per_point)
         dashboard_tab(project, tasks, members, hours_per_point, sprint)
-    with tab_board:
+    elif page == PAGES[1]:
+        head("Board", "Move work from To Do to Done and record the hours it took.")
         board_tab(tasks, hours_per_point, sprint)
-    with tab_sprint:
+    elif page == PAGES[2]:
+        head("Sprint planning", "Plan the next sprint from the backlog and check its risk.")
         sprint_tab(project, tasks, members, hours_per_point, sprint)
-    with tab_add:
+    elif page == PAGES[3]:
+        head("Add task", "Describe a task and let the AI suggest an estimate you can review.")
         add_task_tab(dataset, members)
-    with tab_team:
+    else:
+        head("Team", "Everyone in " + org["name"] + " and how much they can work on this project.")
         team_tab(user, members, tasks, hours_per_point)
 
 
