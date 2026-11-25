@@ -175,10 +175,13 @@ section[data-testid="stSidebar"] > div { padding-top: 0.5rem; }
 
 MENU_OPEN_CSS = """
 <style>
-section[data-testid="stSidebar"] {
-    position: fixed !important; top: 0; left: 0; height: 100vh; width: 360px !important; min-width: 360px !important;
-    z-index: 1000001; overflow-y: auto;
+section[data-testid="stSidebar"], section[data-testid="stSidebar"][aria-expanded="false"], section[data-testid="stSidebar"][aria-expanded="true"] {
+    position: fixed !important; top: 0 !important; left: 0 !important; height: 100vh !important;
+    width: 360px !important; min-width: 360px !important; max-width: 360px !important;
+    transform: none !important; margin-left: 0 !important; visibility: visible !important; opacity: 1 !important;
+    display: block !important; z-index: 1000001; overflow-y: auto;
 }
+section[data-testid="stSidebar"] > div { width: 100% !important; transform: none !important; margin-left: 0 !important; }
 </style>
 """
 

@@ -682,7 +682,7 @@ def add_task_tab(dataset, members):
 
 
 def team_tab(user, members, tasks, hours_per_point):
-    st.info("Teammates join by creating an account with your workspace invite code. Admins can find the code in the sidebar.")
+    st.info("Teammates join by creating an account with your workspace invite code. Admins can find the code under Details in the account menu.")
     grid = st.columns(3)
     for index, m in enumerate(members):
         mine = [t for t in tasks if t["assignee_id"] == m["id"]]
