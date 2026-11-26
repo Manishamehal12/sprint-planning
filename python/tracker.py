@@ -1,8 +1,12 @@
 import math
+import os
+import secrets
+import time
 from datetime import date, datetime, timedelta
 
 import altair as alt
 import pandas as pd
+import requests
 import streamlit as st
 
 import sprint_db as db
@@ -44,6 +48,11 @@ def start_session(user_id):
 def log_out():
     for key in list(st.session_state.keys()):
         del st.session_state[key]
+    try:
+        if st.user.is_logged_in:
+            st.logout()
+    except Exception:
+        pass
 
 
 def check_registration(name, email, password, confirm, org_name, project_name, invite, creating, job_title):
@@ -59,6 +68,242 @@ def check_registration(name, email, password, confirm, org_name, project_name, i
         return "The password must have at least 8 characters."
     if password != confirm:
         return "The two passwords do not match."
+    if creating:
+        if org_name.strip() == "":
+            return "Please enter the name of your company, school or group."
+        if project_name.strip() == "":
+            return "Please enter a project name."
+    elif invite.strip() == "":
+        return "Please enter the invite code you received."
+    return ""
+
+
+def secret_section(name):
+    try:
+        return dict(st.secrets[name])
+    except Exception:
+        return None
+
+
+def google_ready():
+    try:
+        return "google" in st.secrets["auth"]
+    except Exception:
+        return False
+
+
+def google_identity():
+    try:
+        if st.user.is_logged_in:
+            return {"email": getattr(st.user, "email", "") or "", "name": getattr(st.user, "name", "") or ""}
+    except Exception:
+        pass
+    return None
+
+
+def click_google():
+    if google_ready():
+        st.login("google")
+    else:
+        st.session_state["auth_note"] = ("Google sign-in is not set up yet. Create a Google sign-in client and add its details to "
+                                         ".streamlit/secrets.toml, as described in the setup steps I gave you.")
+
+
+def click_apple():
+    st.session_state["auth_note"] = "Sign in with Apple needs a paid Apple Developer account and is not available yet."
+
+
+def show_phone():
+    st.session_state["auth_view"] = "phone"
+    st.session_state["phone_stage"] = "enter"
+
+
+def show_main_login():
+    st.session_state["auth_view"] = "main"
+    st.session_state["auth_note"] = ""
+
+
+def phone_mode():
+    if secret_section("twilio") is not None:
+        return "twilio"
+    phone_settings = secret_section("phone")
+    if (phone_settings is not None and phone_settings.get("demo")) or os.environ.get("SPRINT_PHONE_DEMO") == "1":
+        return "demo"
+    return None
+
+
+def twilio_send(phone):
+    settings = secret_section("twilio")
+    url = "https://verify.twilio.com/v2/Services/" + settings["verify_service_sid"] + "/Verifications"
+    response = requests.post(url, data={"To": phone, "Channel": "sms"},
+                             auth=(settings["account_sid"], settings["auth_token"]), timeout=15)
+    return response.status_code in (200, 201)
+
+
+def twilio_check(phone, code):
+    settings = secret_section("twilio")
+    url = "https://verify.twilio.com/v2/Services/" + settings["verify_service_sid"] + "/VerificationCheck"
+    response = requests.post(url, data={"To": phone, "Code": code},
+                             auth=(settings["account_sid"], settings["auth_token"]), timeout=15)
+    return response.status_code == 200 and response.json().get("status") == "approved"
+
+
+def send_code():
+    phone = db.normalize_phone(st.session_state["phone_input"])
+    if phone == "":
+        st.session_state["phone_note"] = "Please enter your number with the country code, for example +91 98765 43210."
+        return
+    mode = phone_mode()
+    st.session_state["phone_number"] = phone
+    st.session_state["phone_attempts"] = 0
+    if mode == "twilio":
+        try:
+            sent = twilio_send(phone)
+        except Exception:
+            sent = False
+        if not sent:
+            st.session_state["phone_note"] = "The code could not be sent. Please check the number and try again."
+            return
+    else:
+        st.session_state["phone_demo_code"] = str(secrets.randbelow(900000) + 100000)
+        st.session_state["phone_demo_expires"] = time.time() + 300
+    st.session_state["phone_note"] = ""
+    st.session_state["phone_stage"] = "code"
+
+
+def verify_code():
+    phone = st.session_state["phone_number"]
+    entered = st.session_state["phone_code_input"].strip()
+    st.session_state["phone_attempts"] = st.session_state.get("phone_attempts", 0) + 1
+    if st.session_state["phone_attempts"] > 5:
+        st.session_state["phone_note"] = "Too many wrong tries. Please request a new code."
+        st.session_state["phone_stage"] = "enter"
+        return
+    if phone_mode() == "twilio":
+        try:
+            correct = twilio_check(phone, entered)
+        except Exception:
+            correct = False
+    else:
+        correct = entered == st.session_state.get("phone_demo_code") and time.time() < st.session_state.get("phone_demo_expires", 0)
+    if not correct:
+        st.session_state["phone_note"] = "That code is not correct or has expired."
+        return
+    existing = db.get_user_by_phone(phone)
+    if existing is not None:
+        start_session(existing["id"])
+    else:
+        st.session_state["pending_identity"] = {"provider": "phone", "email": "", "name": "", "phone": phone}
+    st.session_state["phone_note"] = ""
+    st.session_state["auth_view"] = "main"
+
+
+def phone_panel():
+    st.markdown('<div class="section-title">Continue with your phone number</div><div class="muted">We will send a 6-digit code to check that the number is yours.</div>',
+                unsafe_allow_html=True)
+    mode = phone_mode()
+    if mode is None:
+        st.warning("Phone sign-in needs an SMS service. Connect Twilio in .streamlit/secrets.toml to send real codes, "
+                   "or switch on demo mode for a presentation by adding the lines [phone] and demo = true.")
+    else:
+        if mode == "demo":
+            st.markdown('<div class="demo-banner"><b>Demo mode:</b> no SMS service is connected, so the code is shown on this screen. '
+                        "Do not use demo mode for a real, public app.</div>", unsafe_allow_html=True)
+        if st.session_state.get("phone_stage", "enter") == "enter":
+            st.text_input("Mobile number with country code", placeholder="+91 98765 43210", key="phone_input")
+            st.button("Send code", type="primary", on_click=send_code)
+        else:
+            st.caption("Code sent to " + st.session_state["phone_number"])
+            if mode == "demo":
+                st.info("Your demo code is " + st.session_state["phone_demo_code"])
+            st.text_input("6-digit code", key="phone_code_input", max_chars=6)
+            st.button("Verify and continue", type="primary", on_click=verify_code)
+    if st.session_state.get("phone_note"):
+        st.error(st.session_state["phone_note"])
+    st.button("← Back to other options", on_click=show_main_login, key="phone_back")
+
+
+def social_buttons():
+    st.markdown('<div class="section-title">Continue with</div>', unsafe_allow_html=True)
+    st.button("Continue with Google", key="social_google", on_click=click_google)
+    st.button("🍎  Continue with Apple ID", key="social_apple", on_click=click_apple, disabled=True,
+              help="Needs a paid Apple Developer account, so it is switched off for now.")
+    st.button("📱  Continue with phone number", key="social_phone", on_click=show_phone)
+    if st.session_state.get("auth_note"):
+        st.info(st.session_state["auth_note"])
+    st.markdown('<div class="or-line">or use your email</div>', unsafe_allow_html=True)
+
+
+def complete_profile_page():
+    identity = st.session_state["pending_identity"]
+    st.markdown(ui.HIDE_SIDEBAR, unsafe_allow_html=True)
+    left, right = st.columns([5, 6], gap="large")
+    with left:
+        st.markdown(ui.auth_brand(), unsafe_allow_html=True)
+    with right:
+        with st.container(key="auth-card"):
+            provider_name = {"google": "Google", "phone": "your phone number"}.get(identity["provider"], "your account")
+            st.markdown('<div class="section-title">Almost there</div><div class="muted">You signed in with ' + provider_name
+                        + ". Tell us a little about you to finish setting up.</div>", unsafe_allow_html=True)
+            mode = st.radio("What would you like to do?", ["Create a new workspace", "Join with an invite code"],
+                            horizontal=True, key="cp_mode")
+            creating = mode == "Create a new workspace"
+            name = st.text_input("Your full name", value=identity["name"], key="cp_name")
+            email = identity["email"]
+            if identity["provider"] == "phone":
+                email = st.text_input("Email (optional)", key="cp_email")
+            job_title = st.text_input("Your job title (for example Software Developer or Student)", key="cp_title")
+            team_role = st.selectbox("Your role in this project", ROLES, key="cp_role")
+            skills = st.text_input("Your skills (optional, separated by commas)", key="cp_skills")
+            org_name = ""
+            project_name = ""
+            invite = ""
+            kind = ACCOUNT_TYPES[0]
+            if creating:
+                kind = st.selectbox("I am using Sprint Planner as a", ACCOUNT_TYPES, key="cp_kind")
+                org_name = st.text_input(ORG_LABELS[kind], key="cp_org")
+                project_name = st.text_input("Project name", key="cp_project")
+            else:
+                invite = st.text_input("Invite code", key="cp_invite")
+            columns = st.columns([1, 1, 3])
+            finish = columns[0].button("Finish", type="primary", key="cp_finish")
+            columns[1].button("Cancel", on_click=cancel_pending, key="cp_cancel")
+            if finish:
+                problem = check_profile(name, email, org_name, project_name, invite, creating, job_title)
+                if problem != "":
+                    st.error(problem)
+                else:
+                    phone = identity["phone"]
+                    if creating:
+                        user_id = db.create_workspace_and_user(name, email, None, team_role, org_name, kind, project_name,
+                                                               job_title, skills, identity["provider"], phone)
+                    else:
+                        user_id = db.join_workspace_and_user(name, email, None, team_role, invite,
+                                                             job_title, skills, identity["provider"], phone)
+                    if user_id is None:
+                        st.error("That invite code was not found. Please check it with your team admin.")
+                    else:
+                        st.session_state.pop("pending_identity", None)
+                        start_session(user_id)
+                        st.rerun()
+
+
+def cancel_pending():
+    st.session_state.pop("pending_identity", None)
+    try:
+        if st.user.is_logged_in:
+            st.logout()
+    except Exception:
+        pass
+
+
+def check_profile(name, email, org_name, project_name, invite, creating, job_title):
+    if name.strip() == "":
+        return "Please enter your full name."
+    if job_title.strip() == "":
+        return "Please enter your job title, for example Software Developer or Student."
+    if email.strip() != "" and (("@" not in email) or db.email_taken(email)):
+        return "Please enter a valid email address that is not already used."
     if creating:
         if org_name.strip() == "":
             return "Please enter the name of your company, school or group."
@@ -130,16 +375,21 @@ def register_form():
 
 def login_page():
     st.markdown(ui.HIDE_SIDEBAR, unsafe_allow_html=True)
+    st.markdown(ui.SOCIAL_CSS, unsafe_allow_html=True)
     left, right = st.columns([5, 6], gap="large")
     with left:
         st.markdown(ui.auth_brand(), unsafe_allow_html=True)
     with right:
         with st.container(key="auth-card"):
-            tab_login, tab_register = st.tabs(["Log in", "Create account"])
-            with tab_login:
-                login_form()
-            with tab_register:
-                register_form()
+            if st.session_state.get("auth_view", "main") == "phone":
+                phone_panel()
+            else:
+                social_buttons()
+                tab_login, tab_register = st.tabs(["Log in", "Create account"])
+                with tab_login:
+                    login_form()
+                with tab_register:
+                    register_form()
 
 
 def working_days(start, end):
@@ -846,7 +1096,7 @@ def drawer(user, org, projects, project, tasks, members, hours_per_point):
                 "so treat it as advice and change it when you know better.</div>", unsafe_allow_html=True)
             admins = [m for m in members if m["is_admin"] == 1]
             for admin in admins:
-                st.markdown('<div class="help-box"><b>Workspace admin:</b> ' + admin["name"] + " (" + admin["email"] + ")</div>",
+                st.markdown('<div class="help-box"><b>Workspace admin:</b> ' + admin["name"] + " (" + (admin["email"] or admin["phone"] or "no contact") + ")</div>",
                             unsafe_allow_html=True)
             st.markdown("[Report a problem](https://github.com/Manishamehal12/sprint-planning/issues)")
 
@@ -952,6 +1202,18 @@ if "user_id" in st.session_state:
     current_user = db.get_user(st.session_state["user_id"])
 
 if current_user is None:
-    login_page()
+    identity = google_identity()
+    if identity is not None and "pending_identity" not in st.session_state:
+        existing = db.get_user_by_email(identity["email"]) if identity["email"] else None
+        if existing is not None:
+            start_session(existing["id"])
+            st.rerun()
+        else:
+            st.session_state["pending_identity"] = {"provider": "google", "email": identity["email"],
+                                                    "name": identity["name"], "phone": ""}
+    if "pending_identity" in st.session_state:
+        complete_profile_page()
+    else:
+        login_page()
 else:
     main_app(current_user)

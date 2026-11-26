@@ -50,6 +50,8 @@ def setup_database():
     add_column_if_missing("users", "hours_per_week", "REAL DEFAULT 20")
     add_column_if_missing("users", "job_title", "TEXT DEFAULT ''")
     add_column_if_missing("users", "skills", "TEXT DEFAULT ''")
+    add_column_if_missing("users", "phone", "TEXT")
+    add_column_if_missing("users", "auth_provider", "TEXT DEFAULT 'password'")
 
 
 def hash_password(password, salt=None):
@@ -73,28 +75,56 @@ def create_project(org_id, name):
                "VALUES (?, ?, 'mesos', 4.0, 20.0, ?)", (org_id, name.strip(), datetime.now().isoformat()))
 
 
-def create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name, job_title="", skills=""):
+def create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name,
+                              job_title="", skills="", provider="password", phone=""):
     invite_code = secrets.token_hex(4).upper()
     org_id = run("INSERT INTO organizations (name, kind, invite_code, created_at) VALUES (?, ?, ?, ?)",
                  (org_name.strip(), kind, invite_code, datetime.now().isoformat()))
-    salt, digest = hash_password(password)
-    user_id = run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at, job_title, skills) "
-                  "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
-                  (name.strip(), email.strip().lower(), salt, digest, team_role, org_id, datetime.now().isoformat(),
-                   job_title.strip(), skills.strip()))
+    user_id = add_user(name, email, password, team_role, org_id, 1, job_title, skills, provider, phone)
     create_project(org_id, project_name)
     return user_id
 
 
-def join_workspace_and_user(name, email, password, team_role, invite_code, job_title="", skills=""):
+def join_workspace_and_user(name, email, password, team_role, invite_code,
+                            job_title="", skills="", provider="password", phone=""):
     orgs = query("SELECT id FROM organizations WHERE invite_code = ?", (invite_code.strip().upper(),))
     if len(orgs) == 0:
         return None
-    salt, digest = hash_password(password)
-    return run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at, job_title, skills) "
-               "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
-               (name.strip(), email.strip().lower(), salt, digest, team_role, orgs[0]["id"], datetime.now().isoformat(),
-                job_title.strip(), skills.strip()))
+    return add_user(name, email, password, team_role, orgs[0]["id"], 0, job_title, skills, provider, phone)
+
+
+def add_user(name, email, password, team_role, org_id, is_admin, job_title, skills, provider, phone):
+    salt = ""
+    digest = ""
+    if password is not None:
+        salt, digest = hash_password(password)
+    clean_email = email.strip().lower() if email else ""
+    return run("INSERT INTO users (name, email, salt, password_hash, team_role, org_id, is_admin, created_at, "
+               "job_title, skills, auth_provider, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (name.strip(), clean_email or None, salt, digest, team_role, org_id, is_admin,
+                datetime.now().isoformat(), job_title.strip(), skills.strip(), provider, phone or None))
+
+
+def get_user_by_email(email):
+    rows = query("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))
+    if len(rows) == 0:
+        return None
+    return rows[0]
+
+
+def get_user_by_phone(phone):
+    rows = query("SELECT * FROM users WHERE phone = ?", (phone,))
+    if len(rows) == 0:
+        return None
+    return rows[0]
+
+
+def normalize_phone(text):
+    cleaned = "".join([c for c in text if c.isdigit() or c == "+"])
+    digits = cleaned.replace("+", "")
+    if not cleaned.startswith("+") or len(digits) < 8 or len(digits) > 15:
+        return ""
+    return cleaned
 
 
 def login(email, password):
@@ -102,6 +132,8 @@ def login(email, password):
     if len(rows) == 0:
         return None
     user = rows[0]
+    if user["password_hash"] in (None, ""):
+        return None
     if check_password(password, user["salt"], user["password_hash"]):
         return user["id"]
     return None

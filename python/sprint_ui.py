@@ -185,6 +185,27 @@ section[data-testid="stSidebar"] > div { width: 100% !important; transform: none
 </style>
 """
 
+SOCIAL_CSS = """
+<style>
+[class*="st-key-social_"], [class*="st-key-social_"] [data-testid="stButton"], [class*="st-key-social_"] > div { width: 100% !important; }
+[class*="st-key-social_"] button {
+    width: 100% !important; border-radius: 12px; padding: 10px 14px; font-weight: 600; border: 1px solid #cbd5e1;
+    background: #ffffff; color: #0f172a; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+[class*="st-key-social_"] button:hover { border-color: #2563eb; color: #1d4ed8; }
+[class*="st-key-social_apple"] button { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+[class*="st-key-social_apple"] button:disabled { background: #e2e8f0; color: #64748b; border-color: #e2e8f0; }
+[class*="st-key-social_google"] button::before {
+    content: ""; display: inline-block; width: 20px; height: 20px; margin-right: 10px; vertical-align: middle;
+    background: url("data:image/svg+xml;utf8,GOOGLE_SVG") no-repeat center / contain;
+}
+.or-line { display: flex; align-items: center; gap: 12px; color: #94a3b8; font-size: 0.85rem; margin: 16px 0 8px 0; }
+.or-line::before, .or-line::after { content: ""; flex: 1; height: 1px; background: #e2e8f0; }
+.demo-banner { background: #fef3c7; color: #92400e; border-radius: 12px; padding: 10px 14px; font-size: 0.85rem; margin: 8px 0; }
+</style>
+""".replace("GOOGLE_SVG", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><path fill='%23FFC107' d='M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z'/><path fill='%23FF3D00' d='M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z'/><path fill='%234CAF50' d='M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z'/><path fill='%231976D2' d='M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z'/></svg>")
+
+
 HIDE_SIDEBAR = """
 <style>
 section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="collapsedControl"] { display: none; }
@@ -296,7 +317,7 @@ def profile_card(user, org, project_name):
     row_html = "".join(['<div class="profile-row"><span>' + html.escape(label) + "</span><b>" + html.escape(value) + "</b></div>"
                         for label, value in rows])
     return ('<div class="profile-top">' + avatar(user["name"], 54) + '<div><div class="pname">' + html.escape(user["name"])
-            + '</div><div class="pmail">' + html.escape(user["email"]) + "</div></div></div>" + badges + row_html)
+            + '</div><div class="pmail">' + html.escape(user["email"] or user["phone"] or "") + "</div></div></div>" + badges + row_html)
 
 
 def workspace_box(org_name, kind):

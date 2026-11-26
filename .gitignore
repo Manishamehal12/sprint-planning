@@ -5,3 +5,5 @@ target/
 tracker.db
 sprintplanner.db
 __pycache__/
+
+.streamlit/secrets.toml
