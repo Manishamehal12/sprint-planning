@@ -307,17 +307,39 @@ def crumbs(org_name, project_name):
             + html.escape(project_name) + "</div>")
 
 
+def profile_completeness(user):
+    checks = [user["job_title"], user["skills"], user["contact_phone"] or user["phone"], user["gender"],
+              user["date_of_birth"], user["years_experience"] is not None, user["location"], user["about"]]
+    done = len([c for c in checks if c])
+    return int(round(done * 100 / len(checks)))
+
+
 def profile_card(user, org, project_name):
     badges = role_badge(user["team_role"])
     if user["is_admin"] == 1:
         badges = badges + ' <span class="badge" style="background:#fee2e2;color:#b91c1c">Admin</span>'
+    experience = "Not set"
+    if user["years_experience"] is not None:
+        experience = str(round(user["years_experience"], 1)).rstrip("0").rstrip(".") + " years"
+    birthday = "Not set"
+    if user["date_of_birth"]:
+        birthday = user["date_of_birth"][8:10] + "/" + user["date_of_birth"][5:7] + "/" + user["date_of_birth"][:4]
     rows = [("Job title", user["job_title"] or "Not set"), ("Team role", user["team_role"]),
             ("Company or school", org["name"]), ("Account type", org["kind"]), ("Current project", project_name),
-            ("Skills", user["skills"] or "Not set"), ("Weekly hours", str(user["hours_per_week"]))]
+            ("Experience", experience), ("Mobile", user["contact_phone"] or user["phone"] or "Not set"),
+            ("Gender", user["gender"] or "Not set"), ("Date of birth", birthday),
+            ("Location", user["location"] or "Not set"), ("Skills", user["skills"] or "Not set"),
+            ("Weekly hours", str(user["hours_per_week"]))]
     row_html = "".join(['<div class="profile-row"><span>' + html.escape(label) + "</span><b>" + html.escape(value) + "</b></div>"
                         for label, value in rows])
+    about = ""
+    if user["about"]:
+        about = '<div class="help-box" style="margin-top:10px"><b>About me</b><br>' + html.escape(user["about"]) + "</div>"
+    percent = profile_completeness(user)
+    meter = ('<div class="muted" style="margin:10px 0 4px 0">Profile ' + str(percent) + "% complete</div>" + progress_bar(percent / 100))
     return ('<div class="profile-top">' + avatar(user["name"], 54) + '<div><div class="pname">' + html.escape(user["name"])
-            + '</div><div class="pmail">' + html.escape(user["email"] or user["phone"] or "") + "</div></div></div>" + badges + row_html)
+            + '</div><div class="pmail">' + html.escape(user["email"] or user["phone"] or "") + "</div></div></div>" + badges
+            + meter + row_html + about)
 
 
 def workspace_box(org_name, kind):
@@ -387,9 +409,12 @@ def progress_bar(fraction):
     return '<div class="pbar"><div style="width:' + str(percent) + '%"></div></div>'
 
 
-def member_card(name, role, tasks, done, hours_spent, hours_left, hours_per_week):
+def member_card(name, role, tasks, done, hours_spent, hours_left, hours_per_week, job_title="", experience=""):
+    subtitle = ""
+    if job_title or experience:
+        subtitle = '<div class="muted">' + html.escape(", ".join([x for x in [job_title, experience] if x])) + "</div>"
     return ('<div class="member-card">' + avatar(name, 46) + '<div class="name">' + html.escape(name) + "</div>"
-            + role_badge(role)
+            + subtitle + role_badge(role)
             + '<div class="row"><span>Hours per week</span><b>' + str(hours_per_week) + "</b></div>"
             + '<div class="row"><span>Tasks</span><b>' + str(tasks) + "</b></div>"
             + '<div class="row"><span>Done</span><b>' + str(done) + "</b></div>"

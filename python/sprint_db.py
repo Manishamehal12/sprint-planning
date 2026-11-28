@@ -51,6 +51,12 @@ def setup_database():
     add_column_if_missing("users", "job_title", "TEXT DEFAULT ''")
     add_column_if_missing("users", "skills", "TEXT DEFAULT ''")
     add_column_if_missing("users", "phone", "TEXT")
+    add_column_if_missing("users", "contact_phone", "TEXT")
+    add_column_if_missing("users", "gender", "TEXT")
+    add_column_if_missing("users", "date_of_birth", "TEXT")
+    add_column_if_missing("users", "years_experience", "REAL")
+    add_column_if_missing("users", "location", "TEXT")
+    add_column_if_missing("users", "about", "TEXT")
     add_column_if_missing("users", "auth_provider", "TEXT DEFAULT 'password'")
 
 
@@ -103,6 +109,12 @@ def add_user(name, email, password, team_role, org_id, is_admin, job_title, skil
                "job_title, skills, auth_provider, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (name.strip(), clean_email or None, salt, digest, team_role, org_id, is_admin,
                 datetime.now().isoformat(), job_title.strip(), skills.strip(), provider, phone or None))
+
+
+def update_extras(user_id, extras):
+    run("UPDATE users SET contact_phone = ?, gender = ?, date_of_birth = ?, years_experience = ?, location = ? WHERE id = ?",
+        (extras["mobile"] or None, extras["gender"] or None, extras["dob"], extras["experience"],
+         extras["location"].strip() or None, user_id))
 
 
 def get_user_by_email(email):

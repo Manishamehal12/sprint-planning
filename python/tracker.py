@@ -26,6 +26,7 @@ SAFETY_LEVELS = {
     "Aim for an 80% chance": 0.8,
     "Aim for a 90% chance": 0.9,
 }
+GENDERS = ["Prefer not to say", "Female", "Male", "Other"]
 ACCOUNT_TYPES = ["Company", "School or college", "Student project", "Freelancer", "Other"]
 ORG_LABELS = {
     "Company": "Company name",
@@ -255,6 +256,7 @@ def complete_profile_page():
             job_title = st.text_input("Your job title (for example Software Developer or Student)", key="cp_title")
             team_role = st.selectbox("Your role in this project", ROLES, key="cp_role")
             skills = st.text_input("Your skills (optional, separated by commas)", key="cp_skills")
+            raw_extras = extra_fields("cp")
             org_name = ""
             project_name = ""
             invite = ""
@@ -270,6 +272,9 @@ def complete_profile_page():
             columns[1].button("Cancel", on_click=cancel_pending, key="cp_cancel")
             if finish:
                 problem = check_profile(name, email, org_name, project_name, invite, creating, job_title)
+                extras, extras_problem = clean_extras(raw_extras)
+                if problem == "":
+                    problem = extras_problem
                 if problem != "":
                     st.error(problem)
                 else:
@@ -283,6 +288,7 @@ def complete_profile_page():
                     if user_id is None:
                         st.error("That invite code was not found. Please check it with your team admin.")
                     else:
+                        db.update_extras(user_id, extras)
                         st.session_state.pop("pending_identity", None)
                         start_session(user_id)
                         st.rerun()
@@ -330,6 +336,30 @@ def login_form():
             st.rerun()
 
 
+def extra_fields(prefix):
+    with st.expander("More about you (optional)"):
+        st.caption("Only you can see your mobile number, gender and date of birth. Nobody else in the workspace sees them.")
+        mobile = st.text_input("Mobile number with country code", placeholder="+91 98765 43210", key=prefix + "_mobile")
+        columns = st.columns(2)
+        gender = columns[0].selectbox("Gender", GENDERS, key=prefix + "_gender")
+        experience = columns[1].number_input("Years of experience", min_value=0.0, max_value=60.0, step=0.5, key=prefix + "_exp")
+        dob = st.date_input("Date of birth", value=None, min_value=date(1940, 1, 1), max_value=date.today(), key=prefix + "_dob")
+        location = st.text_input("City and country", key=prefix + "_location")
+    return {"mobile": mobile, "gender": gender, "experience": experience, "dob": dob, "location": location}
+
+
+def clean_extras(raw):
+    mobile = ""
+    if raw["mobile"].strip() != "":
+        mobile = db.normalize_phone(raw["mobile"])
+        if mobile == "":
+            return None, "Please write the mobile number with the country code, for example +91 98765 43210."
+    gender = "" if raw["gender"] == GENDERS[0] else raw["gender"]
+    dob = raw["dob"].isoformat() if raw["dob"] is not None else None
+    return {"mobile": mobile, "gender": gender, "dob": dob, "experience": raw["experience"],
+            "location": raw["location"]}, ""
+
+
 def register_form():
     st.markdown('<div class="section-title">Create your account</div><div class="muted">Start a new workspace, or join your team with an invite code.</div>',
                 unsafe_allow_html=True)
@@ -345,6 +375,7 @@ def register_form():
     job_title = st.text_input("Your job title (for example Software Developer or Student)", key="reg_title")
     team_role = st.selectbox("Your role in this project", ROLES, key="reg_role")
     skills = st.text_input("Your skills (optional, separated by commas)", key="reg_skills")
+    raw_extras = extra_fields("reg")
 
     org_name = ""
     project_name = ""
@@ -359,16 +390,22 @@ def register_form():
 
     if st.button("Create account", type="primary", key="reg_button"):
         problem = check_registration(name, email, password, confirm, org_name, project_name, invite, creating, job_title)
+        extras, extras_problem = clean_extras(raw_extras)
+        if problem == "":
+            problem = extras_problem
         if problem != "":
             st.error(problem)
         elif creating:
-            start_session(db.create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name, job_title, skills))
+            user_id = db.create_workspace_and_user(name, email, password, team_role, org_name, kind, project_name, job_title, skills)
+            db.update_extras(user_id, extras)
+            start_session(user_id)
             st.rerun()
         else:
             user_id = db.join_workspace_and_user(name, email, password, team_role, invite, job_title, skills)
             if user_id is None:
                 st.error("That invite code was not found. Please check it with your team admin.")
             else:
+                db.update_extras(user_id, extras)
                 start_session(user_id)
                 st.rerun()
 
@@ -543,9 +580,22 @@ def suggest_sprint(sprint_id, project_id, capacity, hours_per_point):
 
 
 def save_profile(user_id):
-    db.run("UPDATE users SET name = ?, job_title = ?, team_role = ?, skills = ? WHERE id = ?",
+    mobile = ""
+    if st.session_state["edit_mobile"].strip() != "":
+        mobile = db.normalize_phone(st.session_state["edit_mobile"])
+        if mobile == "":
+            st.session_state["profile_note"] = "Please write the mobile number with the country code, for example +91 98765 43210."
+            return
+    gender = st.session_state["edit_gender"]
+    gender = None if gender == GENDERS[0] else gender
+    birth = st.session_state["edit_dob"]
+    db.run("UPDATE users SET name = ?, job_title = ?, team_role = ?, skills = ?, contact_phone = ?, gender = ?, "
+           "date_of_birth = ?, years_experience = ?, location = ?, about = ? WHERE id = ?",
            (st.session_state["edit_name"].strip(), st.session_state["edit_title"].strip(),
-            st.session_state["edit_role"], st.session_state["edit_skills"].strip(), user_id))
+            st.session_state["edit_role"], st.session_state["edit_skills"].strip(), mobile or None, gender,
+            birth.isoformat() if birth is not None else None, st.session_state["edit_exp"],
+            st.session_state["edit_location"].strip() or None, st.session_state["edit_about"].strip() or None, user_id))
+    st.session_state["profile_note"] = "Profile saved."
 
 
 def set_capacity(user_id):
@@ -939,8 +989,11 @@ def team_tab(user, members, tasks, hours_per_point):
         finished = [t for t in mine if t["status"] == "Done"]
         spent = round(sum([t["actual_hours"] for t in finished]), 1)
         left = round(sum([t["points"] for t in mine if t["status"] != "Done"]) * hours_per_point, 1)
+        experience = ""
+        if m["years_experience"] is not None:
+            experience = str(round(m["years_experience"], 1)).rstrip("0").rstrip(".") + " yrs experience"
         grid[index % 3].markdown(ui.member_card(m["name"], m["team_role"], len(mine), len(finished), spent, left,
-                                                m["hours_per_week"]), unsafe_allow_html=True)
+                                                m["hours_per_week"], m["job_title"] or "", experience), unsafe_allow_html=True)
 
     with st.container(key="panel-capacity"):
         st.markdown('<div class="section-title">Weekly capacity</div><div class="muted">How many hours a week a person can work on this project. Sprint capacity is worked out from these hours.</div>',
@@ -1053,7 +1106,20 @@ def drawer(user, org, projects, project, tasks, members, hours_per_point):
             st.text_input("Job title", value=user["job_title"] or "", key="edit_title")
             st.selectbox("Role in this project", ROLES, index=ROLES.index(user["team_role"]), key="edit_role")
             st.text_input("Skills (separated by commas)", value=user["skills"] or "", key="edit_skills")
+            st.number_input("Years of experience", min_value=0.0, max_value=60.0, step=0.5,
+                            value=float(user["years_experience"] or 0.0), key="edit_exp")
+            st.text_input("Mobile number with country code", value=user["contact_phone"] or "", key="edit_mobile",
+                          placeholder="+91 98765 43210")
+            gender_value = user["gender"] if user["gender"] in GENDERS else GENDERS[0]
+            st.selectbox("Gender", GENDERS, index=GENDERS.index(gender_value), key="edit_gender")
+            birth_value = date.fromisoformat(user["date_of_birth"]) if user["date_of_birth"] else None
+            st.date_input("Date of birth", value=birth_value, min_value=date(1940, 1, 1), max_value=date.today(), key="edit_dob")
+            st.text_input("City and country", value=user["location"] or "", key="edit_location")
+            st.text_area("About me", value=user["about"] or "", key="edit_about", max_chars=300)
+            st.caption("Only you can see your mobile number, gender and date of birth.")
             st.button("Save profile", type="primary", on_click=save_profile, args=(user["id"],))
+            if st.session_state.get("profile_note"):
+                st.info(st.session_state["profile_note"])
 
         with st.expander("⚙️  Settings"):
             names = {p["id"]: p["name"] for p in projects}
