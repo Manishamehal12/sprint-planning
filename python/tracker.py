@@ -11,6 +11,7 @@ import streamlit as st
 
 import sprint_db as db
 import sprint_risk as risk
+import sprint_scorecard as card
 import sprint_ui as ui
 from estimator import estimate_task, project_names
 
@@ -467,19 +468,24 @@ def finish_task(task_id):
            (datetime.now().isoformat(), hours, task_id))
 
 
-def suggest_estimate(dataset):
+def finished_with_ai(project_id):
+    return db.query("SELECT * FROM tasks WHERE project_id = ? AND status = 'Done'", (project_id,))
+
+
+def suggest_estimate(dataset, hours_per_point):
     title = st.session_state["new_title"]
     description = st.session_state["new_description"]
     if title.strip() == "" and description.strip() == "":
         st.session_state["suggestion_note"] = "Type a title or a description first."
         return
-    points, median, reasons = estimate_task(dataset, title, description)
-    st.session_state["new_points"] = max(0.5, round(points * 2) / 2)
-    words = ", ".join([word for word, value in reasons[:3]])
-    note = "AI suggestion: " + str(round(points, 1)) + " story points (typical task in this project: " + str(median) + ")."
-    if words != "":
-        note = note + " Main words: " + words + "."
-    st.session_state["suggestion_note"] = note + " This is advice, please review it."
+    result = estimate_task(dataset, title, description)
+    source, reason = card.recommended_source(finished_with_ai(st.session_state["project_id"]), hours_per_point)
+    chosen = result["ai"] if source == "ai" else result["median"]
+    result["recommended"] = source
+    result["reason"] = reason
+    st.session_state["suggestion"] = result
+    st.session_state["new_points"] = max(0.5, round(chosen * 2) / 2)
+    st.session_state["suggestion_note"] = ""
 
 
 def add_task():
@@ -490,11 +496,16 @@ def add_task():
     due = None
     if st.session_state["new_has_due"]:
         due = st.session_state["new_due"].isoformat()
-    db.run("INSERT INTO tasks (project_id, title, description, points, assignee_id, status, priority, due_date) "
-           "VALUES (?, ?, ?, ?, ?, 'To Do', ?, ?)",
+    suggestion = st.session_state.get("suggestion")
+    ai_values = (None, None, None, None)
+    if suggestion is not None:
+        ai_values = (suggestion["ai"], suggestion["ai_low"], suggestion["ai_high"], suggestion["median"])
+    db.run("INSERT INTO tasks (project_id, title, description, points, assignee_id, status, priority, due_date, "
+           "ai_estimate, ai_low, ai_high, median_estimate) VALUES (?, ?, ?, ?, ?, 'To Do', ?, ?, ?, ?, ?, ?)",
            (st.session_state["project_id"], title, st.session_state["new_description"],
             st.session_state["new_points"], st.session_state["new_assignee"],
-            st.session_state["new_priority"], due))
+            st.session_state["new_priority"], due) + ai_values)
+    st.session_state["suggestion"] = None
     st.session_state["new_title"] = ""
     st.session_state["new_description"] = ""
     st.session_state["new_points"] = 3.0
@@ -752,6 +763,35 @@ def dashboard_tab(project, tasks, members, hours_per_point, sprint):
             else:
                 st.altair_chart(chart)
 
+    with st.container(key="panel-scorecard"):
+        st.markdown('<div class="section-title">How good are the estimates?</div>', unsafe_allow_html=True)
+        result = card.scorecard([t for t in tasks if t["status"] == "Done"], hours_per_point)
+        if result is None:
+            st.markdown('<div class="muted">Finish tasks that were estimated with the AI suggestion, and this panel will compare the AI, '
+                        "the plain project median and your team's own numbers against the real hours.</div>", unsafe_allow_html=True)
+        else:
+            numbers, chart = st.columns([3, 2])
+            with numbers:
+                st.markdown('<div class="muted">Average difference between the estimate and the real hours, over '
+                            + str(result["count"]) + " finished tasks (lower is better).</div>", unsafe_allow_html=True)
+                top = st.columns(2)
+                bottom = st.columns(2)
+                top[0].markdown(ui.stat_card("🤖", str(round(result["ai_error"], 1)) + " h", "AI estimate", "#dbeafe"), unsafe_allow_html=True)
+                top[1].markdown(ui.stat_card("📏", str(round(result["median_error"], 1)) + " h", "Typical task", "#fef3c7"), unsafe_allow_html=True)
+                bottom[0].markdown(ui.stat_card("👥", str(round(result["team_error"], 1)) + " h", "Team's own number", "#d1fae5"), unsafe_allow_html=True)
+                bottom[1].markdown(ui.stat_card("🎯", str(int(round(result["inside_range"] * 100))) + "%", "Real hours inside the AI range", "#ede9fe"), unsafe_allow_html=True)
+                source, reason = card.recommended_source([t for t in tasks if t["status"] == "Done"], hours_per_point)
+                st.markdown('<div class="muted" style="margin-top:10px">' + reason + "</div>", unsafe_allow_html=True)
+            with chart:
+                frame = pd.DataFrame({"who": ["AI", "Typical task", "Team"],
+                                      "hours": [result["ai_error"], result["median_error"], result["team_error"]]})
+                bars = alt.Chart(frame).mark_bar(cornerRadiusEnd=4).encode(
+                    x=alt.X("who:N", title=None, axis=alt.Axis(labelAngle=0)), y=alt.Y("hours:Q", title="Hours off"),
+                    color=alt.Color("who:N", legend=None, scale=alt.Scale(domain=["AI", "Typical task", "Team"],
+                                                                           range=["#2563eb", "#f59e0b", "#10b981"])),
+                ).properties(height=200)
+                st.altair_chart(bars.configure(background="#ffffff"))
+
     if len(tasks) == 0:
         return
 
@@ -958,15 +998,17 @@ def board_tab(tasks, hours_per_point, sprint):
                 show_card(task, hours_per_point)
 
 
-def add_task_tab(dataset, members):
+def add_task_tab(dataset, members, hours_per_point):
     names = {m["id"]: m["name"] + " (" + m["team_role"] + ")" for m in members}
     with st.container(key="panel-add"):
         st.markdown('<div class="section-title">Add a task</div>', unsafe_allow_html=True)
         st.text_input("Task title", key="new_title")
         st.text_area("Task description", key="new_description")
-        st.button("✨ Suggest estimate with AI", on_click=suggest_estimate, args=(dataset,))
+        st.button("✨ Suggest estimate with AI", on_click=suggest_estimate, args=(dataset, hours_per_point))
         if st.session_state.get("suggestion_note"):
             st.info(st.session_state["suggestion_note"])
+        if st.session_state.get("suggestion") is not None:
+            st.markdown(ui.estimate_compare(st.session_state["suggestion"]), unsafe_allow_html=True)
         columns = st.columns(3)
         columns[0].number_input("Story points (change it if you disagree)", min_value=0.5, step=0.5, key="new_points")
         columns[1].selectbox("Priority", PRIORITIES, key="new_priority")
@@ -1257,7 +1299,7 @@ def main_app(user):
         sprint_tab(project, tasks, members, hours_per_point, sprint)
     elif page == PAGES[3]:
         head("Add task", "Describe a task and let the AI suggest an estimate you can review.")
-        add_task_tab(dataset, members)
+        add_task_tab(dataset, members, hours_per_point)
     else:
         head("Team", "Everyone in " + org["name"] + " and how much they can work on this project.")
         team_tab(user, members, tasks, hours_per_point)

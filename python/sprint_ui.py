@@ -127,6 +127,9 @@ section[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid 
 .workspace-box { background: #f1f5f9; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.82rem; color: #475569; }
 .workspace-box b { color: #0f172a; font-size: 0.95rem; }
 button[data-testid="stPopoverButton"] { width: 100%; border-radius: 12px; font-weight: 600; background: #ffffff; box-shadow: 0 1px 6px rgba(15, 23, 42, 0.08); }
+.est-row { display: flex; gap: 14px; margin: 10px 0 4px 0; }
+.est-box { flex: 1; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px 16px; }
+.est-box.rec { border-color: #10b981; background: #f0fdf4; }
 .crumbs { display: flex; align-items: center; gap: 10px; color: #475569; font-size: 0.95rem; padding: 8px 2px; }
 .crumbs b { color: #0f172a; }
 .crumbs .sep { color: #cbd5e1; }
@@ -305,6 +308,21 @@ def page_head(title, subtitle, org_name, project_name, sprint_text):
 def crumbs(org_name, project_name):
     return ('<div class="crumbs">🏢 <b>' + html.escape(org_name) + '</b><span class="sep">/</span>📁 '
             + html.escape(project_name) + "</div>")
+
+
+def estimate_compare(result):
+    def box(title, value, low, high, recommended):
+        tag = '<span class="badge" style="background:#d1fae5;color:#047857">Recommended</span>' if recommended else ""
+        return ('<div class="est-box' + (" rec" if recommended else "") + '"><div class="muted">' + title + " " + tag + "</div>"
+                '<div class="big">' + str(round(value, 1)) + ' points</div>'
+                '<div class="muted">likely between ' + str(round(low, 1)) + " and " + str(round(high, 1)) + " (80% confidence)</div></div>")
+    words = ", ".join([w for w, v in result["reasons"][:3]])
+    why = '<div class="muted" style="margin-top:8px">' + html.escape(result["reason"]) + "</div>"
+    if words != "":
+        why = why + '<div class="muted">Words behind the AI estimate: ' + html.escape(words) + ".</div>"
+    return ('<div class="est-row">' + box("AI estimate", result["ai"], result["ai_low"], result["ai_high"], result["recommended"] == "ai")
+            + box("Typical task in this project", result["median"], result["median_low"], result["median_high"], result["recommended"] == "median")
+            + "</div>" + why)
 
 
 def profile_completeness(user):
